@@ -6,10 +6,12 @@ import { join, extname, basename } from "node:path";
 import AdmZip from "adm-zip";
 import proj4 from "proj4";
 import * as shapefile from "shapefile";
+import { spawnSync } from "node:child_process";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const OUT = join(ROOT, "web/data/geo");
 const TMP = "/tmp/geo";
+rmSync(OUT, { recursive: true, force: true });   // 每次重建，舊檔不留
 mkdirSync(OUT, { recursive: true }); mkdirSync(TMP, { recursive: true });
 
 // 三縣市範圍（經緯度，略為放寬）
@@ -22,7 +24,7 @@ proj4.defs("EPSG:3828", "+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +
 
 // 要下載的資料集（data.gov.tw 編號）
 const DATASETS = [
-  { key: "sensitive", id: 27744, name: "地質敏感區數值範圍檔", follow: true },
+  { key: "sensitive", id: 27744, name: "地質敏感區數值範圍檔", follow: true, split: f => "sensitive_" + ((f.properties._code || "X")[0]) },
   { key: "fault", id: 5976, name: "臺灣活動斷層分布圖（五十萬分之一）", follow: true },
   { key: "fault2", id: 6697, name: "活動斷層分布圖", follow: true },
   { key: "liq", id: 28691, name: "土壤液化潛勢圖資群組", follow: true },
@@ -31,7 +33,8 @@ const DATASETS = [
   { key: "flood", id: 45634, name: "淹水潛勢圖（水利署）", follow: true },
   { key: "flood_tc", id: 139086, name: "臺中市降雨淹水潛勢圖" },
   { key: "arch", id: 6967, name: "文資局考古遺址" },
-  { key: "monument", id: 6246, name: "文資局古蹟" }
+  { key: "monument", id: 6246, name: "文資局古蹟" },
+  { key: "histbldg", url: "https://data.boch.gov.tw/opendata/v2/assetsCase/1.2.json", name: "文資局歷史建築" }
 ];
 
 const log = [`# 圖資更新紀錄`, ``, `執行時間：${new Date().toISOString()}`, ``];
@@ -95,7 +98,7 @@ function dp(pts, eps) {
   return pts.filter((_, i) => keep[i]);
 }
 function simplify(g) {
-  const ring = r => { const s = dp(r.map(c => [R6(c[0]), R6(c[1])]), 0.00001); return s.length >= 4 || s.length === r.length ? s : r.map(c => [R6(c[0]), R6(c[1])]); };
+  const ring = r => { const s = dp(r.map(c => [R6(c[0]), R6(c[1])]), 0.00002); return s.length >= 4 || s.length === r.length ? s : r.map(c => [R6(c[0]), R6(c[1])]); };
   switch (g.type) {
     case "Point": return { type: "Point", coordinates: g.coordinates.slice(0, 2).map(R6) };
     case "MultiPoint": return { ...g, coordinates: g.coordinates.map(c => c.slice(0, 2).map(R6)) };
@@ -158,9 +161,19 @@ async function fetchResource(url, label) {
   const { buf, type } = await get(url);
   const ext = (extname(new URL(url).pathname) || "").toLowerCase();
   const isZip = buf[0] === 0x50 && buf[1] === 0x4b;
-  if (isZip) {
+  const isRar = buf.slice(0, 4).toString("latin1") === "Rar!";
+  const is7z = buf[0] === 0x37 && buf[1] === 0x7a && buf[2] === 0xbc;
+  if (isZip || isRar || is7z) {
     const dir = join(TMP, String(Math.random()).slice(2));
-    new AdmZip(buf).extractAllTo(dir, true);
+    mkdirSync(dir, { recursive: true });
+    if (isZip) new AdmZip(buf).extractAllTo(dir, true);
+    else {
+      const f = join(TMP, `a${Math.random().toString(36).slice(2)}.${isRar ? "rar" : "7z"}`);
+      writeFileSync(f, buf);
+      const r = spawnSync("7z", ["x", "-y", `-o${dir}`, f], { encoding: "utf8" });
+      rmSync(f, { force: true });
+      if (r.status !== 0) throw new Error(`解壓縮失敗：${(r.stderr || r.stdout || "").slice(-200)}`);
+    }
     const { feats, res } = await readShpDir(dir);
     // zip 內若是 geojson／json
     const extra = [];
@@ -168,7 +181,7 @@ async function fetchResource(url, label) {
     walk(dir);
     for (const p of extra) { try { const j = JSON.parse(decode(readFileSync(p))); const n = normalize(j.features || [], j.crs ? JSON.stringify(j.crs) : ""); feats.push(...n.features); res.push({ file: basename(p), total: (j.features || []).length, kept: n.features.length, proj: n.from || "WGS84" }); } catch { } }
     rmSync(dir, { recursive: true, force: true });
-    return { feats, note: `ZIP ${(buf.length / 1e6).toFixed(1)} MB；` + res.map(r => `${r.file}：${r.total} 筆→保留 ${r.kept}（${r.proj}）欄位 ${(r.fields || []).slice(0, 12).join("/")}`).join("；") };
+    return { feats, note: `${isZip ? "ZIP" : isRar ? "RAR" : "7Z"} ${(buf.length / 1e6).toFixed(1)} MB；` + res.map(r => `${r.file}：${r.total} 筆→保留 ${r.kept}（${r.proj}）欄位 ${(r.fields || []).slice(0, 12).join("/")}`).join("；") };
   }
   const text = decode(buf);
   if (/json/i.test(type) || ext === ".json" || ext === ".geojson" || /^\s*[\[{]/.test(text)) {
@@ -204,6 +217,7 @@ for (const d of DATASETS) {
   L(`## ${d.name}（data.gov.tw ${d.id}）`);
   const feats = [];
   try {
+    if (d.url) { const res = await fetchResource(d.url, d.name); L(`  - ${d.url}\n    → ${res.note}`); if (res.feats) feats.push(...res.feats); throw { skip: true }; }
     const { buf } = await get(`https://data.gov.tw/api/v2/rest/dataset/${d.id}`, { timeout: 30000 });
     const j = JSON.parse(buf.toString("utf8"));
     const r = j.result || j;
@@ -223,24 +237,43 @@ for (const d of DATASETS) {
           L(`    清單 ${links.length} 筆連結；前幾筆：` + links.slice(0, 8).map(x => `[${Object.values(x.rw).slice(0, 3).join(" | ")}] ${x.u[1]}`).join("　"));
           const pick = links.filter(x => RELEVANT.test(Object.values(x.rw).join(" ")) || links.length <= 12).slice(0, 60);
           for (const { rw, u } of pick) {
-            const name = Object.values(rw).slice(0, 3).join(" ");
+            const name = (rw["地質敏感區編號"] ? [rw["地質敏感區類型"], rw["地質敏感區編號"], rw["地質敏感區名稱"]] : [rw["資料名稱"] || Object.values(rw).slice(0, 3).join(" ")]).filter(Boolean).join(" ");
             if (/wms|mapagent|service=wms/i.test(u[1])) { L(`    - ${name}：WMS 服務（圖片，無法直接判斷）${u[1]}`); continue; }
-            try { const sub = await fetchResource(u[1], name); L(`    - ${name}：${sub.note}`); if (sub.feats) { for (const f of sub.feats) f.properties._name = f.properties._name || name.slice(0, 60); feats.push(...sub.feats); } }
-            catch (e) { L(`    - ${name}：失敗 ${e.message} ${u[1]}`); }
+            try { const sub = await fetchResource(u[1], name); L(`    - ${name}：${sub.note}`); if (sub.feats) { for (const f of sub.feats) { f.properties._name = name.slice(0, 60); if (rw["地質敏感區類型"]) { f.properties._type = rw["地質敏感區類型"]; f.properties._code = rw["地質敏感區編號"]; f.properties._title = rw["地質敏感區名稱"]; } } feats.push(...sub.feats); } }
+            catch (e) { L(`    - ${name}：失敗 ${e.message}${e.cause ? `（${e.cause.code || e.cause.message}）` : ""} ${u[1]}`); }
           }
         } else if (res.rows) {
           L(`    前 3 列：${res.rows.slice(0, 3).map(r => JSON.stringify(r).slice(0, 300)).join("　")}`);
         }
-      } catch (e) { L(`  - ${label} ${url}\n    → 失敗：${e.message}`); }
+      } catch (e) { L(`  - ${label} ${url}\n    → 失敗：${e.message}${e.cause ? `（${e.cause.code || e.cause.message}）` : ""}`); }
     }
-  } catch (e) { L(`- 讀取資料集說明失敗：${e.message}`); }
+  } catch (e) { if (!e.skip) L(`- 讀取資料集說明失敗：${e.message}`); }
+  const groups = d.split ? Object.entries(feats.reduce((a, f) => { const k = d.split(f); (a[k] = a[k] || []).push(f); return a; }, {})) : [[d.key, feats]];
+  for (const [key, fs] of groups) saveFc(d, key, fs);
+  if (!feats.length) L(`- 沒有可用的圖形資料`);
+  L("");
+}
+
+function saveFc(d, key, feats) {
   if (feats.length) {
     const fc = JSON.stringify({ type: "FeatureCollection", name: d.name, source: `https://data.gov.tw/dataset/${d.id}`, features: feats });
     if (fc.length > MAX_OUT) L(`- ⚠ 三縣市範圍內 ${feats.length} 筆，檔案 ${(fc.length / 1e6).toFixed(1)} MB 超過上限，未存檔（改用即時查詢）`);
-    else { writeFileSync(join(OUT, `${d.key}.json`), fc); L(`- ✅ 已存 web/data/geo/${d.key}.json：${feats.length} 筆，${(fc.length / 1e6).toFixed(2)} MB`); }
-  } else L(`- 沒有可用的圖形資料`);
-  L("");
+    else { writeFileSync(join(OUT, `${key}.json`), fc); L(`- ✅ 已存 web/data/geo/${key}.json：${feats.length} 筆，${(fc.length / 1e6).toFixed(2)} MB`); }
+  }
 }
+
+// 土壤液化：清單裡的網址 404，試其他寫法
+L("## 土壤液化 API 試查");
+for (const area of ["臺中", "台中", "臺中市", "彰化", "彰化縣", "雲林", "雲林縣", "臺北"]) {
+  const u = `https://www.geologycloud.tw/api/v1/zh-tw/liquefaction?area=${encodeURIComponent(area)}&classify=${encodeURIComponent("高潛勢")}&all=true`;
+  try { const r = await get(u, { timeout: 60000 }); L(`- ${area}：OK ${(r.buf.length / 1e6).toFixed(2)} MB 開頭 ${decode(r.buf).slice(0, 150)}`); }
+  catch (e) { L(`- ${area}：${e.message}`); }
+}
+for (const u of ["https://www.geologycloud.tw/api/v1/zh-tw/liquefaction", "https://www.geologycloud.tw/api/v1/liquefaction?all=true", "https://www.liquid.net.tw/cgs/public/index.html"]) {
+  try { const r = await get(u, { timeout: 60000 }); L(`- ${u}：OK ${(r.buf.length / 1024).toFixed(0)} KB 開頭 ${decode(r.buf).slice(0, 300).replace(/\s+/g, " ")}`); }
+  catch (e) { L(`- ${u}：${e.message}${e.cause ? `（${e.cause.code || e.cause.message}）` : ""}`); }
+}
+L("");
 
 // 各查詢網站與縣市服務連線測試
 L("## 查詢網站連線");

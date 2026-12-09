@@ -65,6 +65,12 @@ const NG = {
 
 export const UNKNOWN = "（待查詢）";
 
+// 選項文字（代入機場名稱、文化資產種類與明細）
+export const optText = (t, v = {}) => String(t)
+  .replace("{airport}", v.airport || "機場")
+  .replace("{kind}", v.nearKind || "考古遺址")
+  .replace("{detail}", v.detail ? `（${v.detail}）` : "");
+
 // 依使用者選擇產生報告文字
 export function envText(item, v = {}) {
   const out = { text: "", concl: "", ng: "", red: false, unknown: false };
@@ -82,7 +88,7 @@ export function envText(item, v = {}) {
       const k = pick[s.id];
       if (!k) { out.unknown = true; return `${s.label}：${UNKNOWN}`; }
       if (NG[`limit.${s.id}.${k}`]) out.ng = out.ng ? out.ng + "、" + NG[`limit.${s.id}.${k}`] : NG[`limit.${s.id}.${k}`];
-      return `${s.label}：${s.opts[k].replace("{airport}", v.airport || "機場")}`;
+      return `${s.label}：${optText(s.opts[k], v)}`;
     };
     out.text = item.lines.map(l => l.map(id => seg(item.subs.find(s => s.id === id))).join("　/　")).join("\n");
     const ask = item.subs.filter(s => pick[s.id] === "ask" || pick[s.id] === "near").map(s => s.label === "海岸、山區、軍事" ? "海岸、山區、軍事" : s.label);
@@ -93,7 +99,7 @@ export function envText(item, v = {}) {
   for (const s of item.subs) {
     const k = pick[s.id];
     if (!k) { out.unknown = true; lines.push(UNKNOWN); continue; }
-    lines.push(s.opts[k].replace("{kind}", v.nearKind || "考古遺址").replace("{detail}", v.detail ? `（${v.detail}）` : ""));
+    lines.push(optText(s.opts[k], v));
     if ((s.red || []).includes(k)) out.red = true;
     const c = CONCL[`${item.id}.${s.id}.${k}`]; if (c) concl.push(c.replace("{kind}", v.nearKind || "考古遺址"));
   }

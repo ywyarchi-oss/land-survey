@@ -24,14 +24,13 @@ proj4.defs("EPSG:3828", "+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +
 
 // 要下載的資料集（data.gov.tw 編號）
 const DATASETS = [
-  { key: "sensitive", id: 27744, name: "地質敏感區數值範圍檔", follow: true, split: f => "sensitive_" + ((f.properties._code || "X")[0]) },
-  { key: "fault", id: 5976, name: "臺灣活動斷層分布圖（五十萬分之一）", follow: true },
-  { key: "fault2", id: 6697, name: "活動斷層分布圖", follow: true },
-  { key: "liq", id: 28691, name: "土壤液化潛勢圖資群組", follow: true },
-  { key: "liq_tc", id: 138707, name: "臺中市土壤液化潛勢圖" },
+  // 山崩與地滑只留臺中（L0003）、彰化（L0014）、雲林（L0015），並切成 0.1 度的小格，網頁只讀基地所在那一格
+  { key: "sensitive", id: 27744, name: "地質敏感區數值範圍檔", follow: true, onlyCodes: /^(G|F|L0003|L0014|L0015)/, split: f => (f.properties._code || "X")[0] === "L" ? "tile:sensitive_L" : "sensitive_" + (f.properties._code || "X")[0] },
+  // 活動斷層：開放資料只有 WMS 圖片，改用上面「活動斷層地質敏感區」範圍計算距離
+  // 土壤液化：地調中心 API（area 用「台中、彰化、雲林」才查得到）
+  ...["台中", "彰化", "雲林"].flatMap(a => ["低潛勢", "中潛勢", "高潛勢"].map(c => ({ key: "liq", url: `https://www.geologycloud.tw/api/v1/zh-tw/liquefaction?area=${encodeURIComponent(a)}&classify=${encodeURIComponent(c)}&all=true`, name: `土壤液化潛勢 ${a} ${c}`, acc: true }))),
   { key: "slope", id: 172915, name: "山坡地範圍圖（不含六都）" },
-  { key: "flood", id: 45634, name: "淹水潛勢圖（水利署）", follow: true },
-  { key: "flood_tc", id: 139086, name: "臺中市降雨淹水潛勢圖" },
+  // 淹水潛勢：水利署資料集 API 無資源、臺中市資料中心從 GitHub 連不上 → 暫用人工查詢
   { key: "arch", id: 6967, name: "文資局考古遺址" },
   { key: "monument", id: 6246, name: "文資局古蹟" },
   { key: "histbldg", url: "https://data.boch.gov.tw/opendata/v2/assetsCase/1.2.json", name: "文資局歷史建築" }
@@ -213,8 +212,9 @@ async function fetchResource(url, label) {
 const urlCol = row => Object.entries(row).find(([k, v]) => /^https?:\/\//.test(v) && /url|網址|連結|下載|link|資源/i.test(k)) || Object.entries(row).find(([, v]) => /^https?:\/\//.test(v));
 const RELEVANT = /臺中|台中|彰化|雲林|中部|全臺|全台|全國|車籠埔|大甲|彰化斷層|三義|鐵砧山|屯子腳|大尖山|梅山|濁水溪|烏溪|大肚|八卦|地下水補注|活動斷層|山崩|Taichung|Changhua|Yunlin/i;
 
+const ACC = {};
 for (const d of DATASETS) {
-  L(`## ${d.name}（data.gov.tw ${d.id}）`);
+  L(`## ${d.name}${d.id ? `（data.gov.tw ${d.id}）` : ""}`);
   const feats = [];
   try {
     if (d.url) { const res = await fetchResource(d.url, d.name); L(`  - ${d.url}\n    → ${res.note}`); if (res.feats) feats.push(...res.feats); throw { skip: true }; }
@@ -235,7 +235,7 @@ for (const d of DATASETS) {
           // 清單型資料集：逐筆跟進連結（只取相關的）
           const links = res.rows.map(rw => ({ rw, u: urlCol(rw) })).filter(x => x.u);
           L(`    清單 ${links.length} 筆連結；前幾筆：` + links.slice(0, 8).map(x => `[${Object.values(x.rw).slice(0, 3).join(" | ")}] ${x.u[1]}`).join("　"));
-          const pick = links.filter(x => RELEVANT.test(Object.values(x.rw).join(" ")) || links.length <= 12).slice(0, 60);
+          const pick = links.filter(x => (RELEVANT.test(Object.values(x.rw).join(" ")) || links.length <= 12) && (!d.onlyCodes || d.onlyCodes.test(x.rw["地質敏感區編號"] || ""))).slice(0, 60);
           for (const { rw, u } of pick) {
             const name = (rw["地質敏感區編號"] ? [rw["地質敏感區類型"], rw["地質敏感區編號"], rw["地質敏感區名稱"]] : [rw["資料名稱"] || Object.values(rw).slice(0, 3).join(" ")]).filter(Boolean).join(" ");
             if (/wms|mapagent|service=wms/i.test(u[1])) { L(`    - ${name}：WMS 服務（圖片，無法直接判斷）${u[1]}`); continue; }
@@ -248,10 +248,25 @@ for (const d of DATASETS) {
       } catch (e) { L(`  - ${label} ${url}\n    → 失敗：${e.message}${e.cause ? `（${e.cause.code || e.cause.message}）` : ""}`); }
     }
   } catch (e) { if (!e.skip) L(`- 讀取資料集說明失敗：${e.message}`); }
+  if (d.acc) { (ACC[d.key] = ACC[d.key] || []).push(...feats); if (feats.length) L(`- 取得 ${feats.length} 筆（合併到 ${d.key}）`); L(""); continue; }
   const groups = d.split ? Object.entries(feats.reduce((a, f) => { const k = d.split(f); (a[k] = a[k] || []).push(f); return a; }, {})) : [[d.key, feats]];
-  for (const [key, fs] of groups) saveFc(d, key, fs);
+  for (const [key, fs] of groups) key.startsWith("tile:") ? saveTiles(d, key.slice(5), fs) : saveFc(d, key, fs);
   if (!feats.length) L(`- 沒有可用的圖形資料`);
   L("");
+}
+
+// 切成 0.1 度小格：每格存與該格相交的圖形
+function saveTiles(d, key, feats) {
+  const dir = join(OUT, key); mkdirSync(dir, { recursive: true });
+  const tiles = {};
+  for (const f of feats) {
+    const b = bboxOf(f.geometry);
+    for (let x = Math.floor(b[0] * 10); x <= Math.floor(b[2] * 10); x++) for (let y = Math.floor(b[1] * 10); y <= Math.floor(b[3] * 10); y++) (tiles[`${x}_${y}`] = tiles[`${x}_${y}`] || []).push(f);
+  }
+  let total = 0;
+  for (const [t, fs] of Object.entries(tiles)) { const s = JSON.stringify({ type: "FeatureCollection", features: fs }); total += s.length; writeFileSync(join(dir, `${t}.json`), s); }
+  writeFileSync(join(dir, "index.json"), JSON.stringify(Object.keys(tiles).sort()));
+  L(`- ✅ 已存 web/data/geo/${key}/：${feats.length} 筆，${Object.keys(tiles).length} 格，共 ${(total / 1e6).toFixed(1)} MB，最大一格 ${(Math.max(...Object.values(tiles).map(fs => JSON.stringify(fs).length)) / 1e6).toFixed(2)} MB`);
 }
 
 function saveFc(d, key, feats) {
@@ -262,7 +277,9 @@ function saveFc(d, key, feats) {
   }
 }
 
-// 土壤液化：清單裡的網址 404，試其他寫法
+for (const [k, fs] of Object.entries(ACC)) { L(`## 合併 ${k}`); saveFc({ name: k, id: "" }, k, fs); L(""); }
+
+// 土壤液化：清單裡的網址 404，試其他寫法（保留作檢查）
 L("## 土壤液化 API 試查");
 for (const area of ["臺中", "台中", "臺中市", "彰化", "彰化縣", "雲林", "雲林縣", "臺北"]) {
   const u = `https://www.geologycloud.tw/api/v1/zh-tw/liquefaction?area=${encodeURIComponent(area)}&classify=${encodeURIComponent("高潛勢")}&all=true`;

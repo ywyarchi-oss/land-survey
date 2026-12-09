@@ -1,0 +1,40 @@
+# 環境查詢圖資更新：每月 1 日自動下載政府開放圖資（只留彰化、臺中、雲林），有變動才存檔
+name: 更新環境圖資
+on:
+  schedule:
+    - cron: "17 19 1 * *"   # 每月 2 日 03:17（臺灣時間）
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/geo/**"
+      - ".github/workflows/update-geo.yml"
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: update-geo
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安裝工具
+        run: npm install --no-audit --no-fund
+        working-directory: scripts/geo
+      - name: 下載與整理圖資
+        run: node scripts/geo/update-geo.mjs
+      - name: 存檔（有變動才存）
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add web/data/geo docs/圖資更新紀錄.md
+          if git diff --cached --quiet; then echo "圖資沒有變動"; exit 0; fi
+          git commit -m "更新環境圖資"
+          git pull --rebase && git push

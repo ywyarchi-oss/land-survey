@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_run:            # 圖資更新完也重新發布，網站才拿得到新圖資
+    workflows: ["更新環境圖資"]
+    types: [completed]
 permissions:
   contents: read
   pages: write
@@ -19,6 +22,8 @@ jobs:
       url: ${{ steps.dep.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       # 防止瀏覽器沿用舊版：每次發布在 css／js 網址後加上版本號
       - name: 加上版本號
         run: |

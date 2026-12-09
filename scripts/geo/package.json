@@ -1,0 +1,11 @@
+{
+  "name": "land-survey-geo",
+  "private": true,
+  "type": "module",
+  "description": "下載環境查詢用的政府開放圖資（只在 GitHub Actions 上執行）",
+  "dependencies": {
+    "adm-zip": "0.5.16",
+    "proj4": "2.12.1",
+    "shapefile": "0.6.6"
+  }
+}

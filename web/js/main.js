@@ -25,7 +25,7 @@ function setP(o, p, v) { const ks = p.split("."); let a = o; for (let i = 0; i <
 function open(id) {
   C = id ? store.get(id) : null;
   if (!C) { const l = store.list(); C = l.length ? store.get(l[0].id) : null; }
-  if (!C) { C = newCase(); store.save(C); }
+  if (!C) { C = JSON.parse(JSON.stringify(XITUN)); store.save(C); }   // 第一次開啟：先放範例案例
   location.hash = C.id;
   renderAll();
 }
@@ -210,7 +210,12 @@ document.addEventListener("click", async e => {
   const act = b.dataset.act, i = +b.dataset.i;
   if (b.id === "btnNew") { C = newCase(); store.save(C); location.hash = C.id; renderAll(); return; }
   if (b.id === "btnSample") { const s = JSON.parse(JSON.stringify(XITUN)); s.id = "sample-" + Date.now().toString(36); store.save(s); open(s.id); return; }
-  if (b.id === "btnPrint") { window.print(); return; }
+  if (b.id === "btnPrint") {
+    let framed = false; try { framed = window.self !== window.top; } catch { framed = true; }
+    if (framed) { $("#status").insertAdjacentHTML("afterbegin", `<span class="ngr">預覽視窗不能列印；部署成正式網站後，按這裡即可另存 PDF。</span>`); }
+    try { window.print(); } catch { }
+    return;
+  }
   if (b.id === "btnDel") { if (confirm("刪除這個案件？（無法復原）")) { store.remove(C.id); open(null); } return; }
   if (b.id === "btnExport") {
     const blob = new Blob([JSON.stringify(store.exportAll(), null, 1)], { type: "application/json" });

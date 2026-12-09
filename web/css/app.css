@@ -31,6 +31,10 @@ label.chk { gap: 4px; white-space: normal; }
 .env .envh { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .env .links a { font-size: 12px; color: var(--acc); }
 .env select { max-width: 100%; }
+/* 環境查詢的下拉選單：每項一列、撐滿卡片寬度，長文字不超出 */
+.env .row label.envsel { flex: 1 1 100%; min-width: 0; white-space: normal; }
+.env .row label.envsel span { flex: none; min-width: 6.5em; }
+.env .row label.envsel select { flex: 1; min-width: 0; width: 100%; text-overflow: ellipsis; }
 .env details { margin-top: 4px; font-size: 13px; }
 #preview { position: sticky; top: 56px; background: #8d939b; border-radius: 8px; padding: 8px; max-height: calc(100vh - 70px); overflow: auto; }
 .status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #fff; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; font-size: 13px; }

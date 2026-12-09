@@ -114,7 +114,7 @@ function envHtml() {
       const fs = v.faults && v.faults.length ? v.faults : [{}, {}];
       body = fs.map((f, j) => `<div class="row"><label>斷層 ${inp(`env.fault.faults.${j}.name`, 'placeholder="例：大甲活動斷層" class="w9"')}</label><label>類別 ${sel(`env.fault.faults.${j}.cls`, ["", "第一類", "第二類", "存疑性"])}</label><label>距離約 ${num(`env.fault.faults.${j}.km`, 'class="w3"')} km</label></div>`).join("") + `<button data-act="addFault" class="small">＋斷層</button>`;
     } else {
-      body = `<div class="row">${it.subs.map(s => `<label>${s.label ? esc(s.label) + " " : ""}${sel(`env.${it.id}.pick.${s.id}`, [["", "（待查詢）"], ...Object.entries(s.opts).map(([k, t]) => [k, optText(t, v)])])}</label>`).join("")}</div>`;
+      body = `<div class="row">${it.subs.map(s => `<label class="envsel">${s.label ? `<span>${esc(s.label)}</span>` : ""}${sel(`env.${it.id}.pick.${s.id}`, [["", "（待查詢）"], ...Object.entries(s.opts).map(([k, t]) => [k, optText(t, v)])])}</label>`).join("")}</div>`;
       if (it.id === "license") body += `<div class="row"><label class="grow">說明 ${inp("env.license.note", 'placeholder="有既有執照時填寫"')}</label></div>`;
     }
     return `<div class="card2 env">

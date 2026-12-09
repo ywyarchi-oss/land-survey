@@ -10,7 +10,8 @@ button:hover, .btn:hover { border-color: var(--acc); }
 button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
 button.danger { color: #c62828; }
 button.small { padding: 2px 8px; font-size: 12px; }
-#app { display: grid; grid-template-columns: minmax(380px, 520px) 1fr; gap: 12px; padding: 12px; align-items: start; }
+/* 右側預覽只佔一張 A4 的寬度（794px＋邊距），其餘寬度都給左側表單 */
+#app { display: grid; grid-template-columns: minmax(400px, 1fr) minmax(0, 828px); gap: 12px; padding: 12px; align-items: start; }
 #form { display: flex; flex-direction: column; gap: 10px; }
 .card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; }
 .card h2 { font-size: 15px; margin: 0 0 8px; }

@@ -2,11 +2,11 @@
 import { store, newCase } from "./store.js";
 import { compute, fmt } from "./engine.js";
 import { renderReport } from "./report.js";
-import { plansOf, findPlan } from "./data/plans.js";
+import { plansOf, findPlan, PLAN_AREAS } from "./data/plans.js";
 import { USE_GROUPS } from "./data/uses.js";
 import { ENV_ITEMS, autoEnv, optText } from "./env.js";
 import { ENV_REFS } from "./data/regional.js";
-import { findParcel, findZone, MANUAL_LINKS } from "./lookup.js";
+import { findParcel, findZone, zonesOfParcel, MANUAL_LINKS } from "./lookup.js";
 import { XITUN } from "./sample.js";
 import { judge, applyAuto } from "./geo.js";
 
@@ -276,6 +276,21 @@ function editField(k) {
   };
 }
 
+// 依市府回傳的計畫名稱＋分區名稱找範本：分區名稱要在該計畫區範本內，避免把通用名稱（例：臺中市都市計畫）對到不相干的細部計畫
+function matchPlan(county, planName, zone) {
+  const list = plansOf(county);
+  const exact = list.find(p => p.name === planName);
+  if (exact) return exact;
+  const withZone = zone ? list.filter(p => p.zones && p.zones[zone]) : [];
+  if (withZone.length === 1) return withZone[0];
+  const n = String(planName || "").replace(/\s/g, "");
+  if (n) {
+    const named = (withZone.length ? withZone : list).filter(p => p.name.includes(n) || n.includes(p.name));
+    if (named.length === 1) return named[0];
+  }
+  return null;
+}
+
 // 依座標自動判斷環境項目
 async function runGeo() {
   if (!C.coord) return;
@@ -307,11 +322,16 @@ async function lookup(i) {
     const z = await findZone(C.county, r.center[0], r.center[1], proxy);
     if (z.ok && z.urban) {
       l.urban = true;
-      const plan = findPlan(C.county, z.plan || "");
-      if (plan) l.plan = plan.name;
-      if (z.zone) { l.zone = z.zone; const zz = plan && plan.zones[z.zone]; if (zz) { l.bc = zz[0]; l.far = zz[1]; } }
+      const plan = matchPlan(C.county, z.plan || "", z.zone || "");
+      l.plan = plan ? plan.name : "";
+      l.zone = z.zone || "";
+      const zz = plan && plan.zones[z.zone];
+      if (zz) { l.bc = zz[0]; l.far = zz[1]; } else { l.bc = ""; l.far = ""; }
       if (z.bc) l.bc = parseFloat(z.bc); if (z.far) l.far = parseFloat(z.far);
-      msg.push(`分區 ${z.zone || "?"}${plan ? `（${plan.name}）` : z.plan ? `（${z.plan}，系統無此計畫區範本）` : ""}`);
+      const cands = plansOf(C.county).filter(p => p.zones && p.zones[z.zone]);
+      msg.push(`分區 ${z.zone || "?"}${plan ? `（${plan.name}）` : `（市府資料的計畫名稱：${z.plan || "無"}；系統範本中有「${z.zone}」的計畫區共 ${cands.length} 個，請自行選擇）`}`);
+      const zs = await zonesOfParcel(C.county, r.rings, proxy);
+      if (zs && zs.length > 1) msg.push(`⚠ 此地號跨越 ${zs.length} 個分區：${zs.join("、")}，請確認`);
     } else if (z.ok && !z.urban) {
       l.urban = false;
       if (r.nonurban) { l.district = r.nonurban.district; l.landUse = r.nonurban.landUse; const d = NONURBAN_USES[l.landUse]; if (d) { l.bc = d[0]; l.far = d[1]; } msg.push(`非都市土地 ${l.district}・${l.landUse}`); }

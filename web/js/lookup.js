@@ -64,7 +64,31 @@ const pickSection = (list, src, sec, town) => {
   if (c.length > 1 && town) c = c.filter(f => norm(f.attributes[src.townField]).includes(town));
   return c[0] || null;
 };
-const ringsCenter = rings => { const r = (rings || [])[0] || []; return r.length ? r.reduce((s, p) => [s[0] + p[0] / r.length, s[1] + p[1] / r.length], [0, 0]) : null; };
+// 取地號範圍「裡面」的一點（離邊界最遠的格點），避免不規則形狀時中心點落在隔壁分區
+function inRing(pt, ring) { let ins = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) ins = !ins; } return ins; }
+function edgeDist(pt, rings) {
+  let d = Infinity;
+  for (const r of rings) for (let i = 1; i < r.length; i++) {
+    const [x1, y1] = r[i - 1], [x2, y2] = r[i], dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy || 1e-30;
+    const t = Math.max(0, Math.min(1, ((pt[0] - x1) * dx + (pt[1] - y1) * dy) / L));
+    d = Math.min(d, Math.hypot(pt[0] - x1 - t * dx, pt[1] - y1 - t * dy));
+  }
+  return d;
+}
+export const ringsCenter = rings => {
+  const outer = (rings || [])[0] || [];
+  if (!outer.length) return null;
+  const xs = outer.map(p => p[0]), ys = outer.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const inside = pt => inRing(pt, outer) && !rings.slice(1).some(h => inRing(pt, h));
+  let best = null, bd = -1;
+  for (let i = 1; i < 30; i++) for (let j = 1; j < 30; j++) {
+    const pt = [x0 + (x1 - x0) * i / 30, y0 + (y1 - y0) * j / 30];
+    if (!inside(pt)) continue;
+    const d = edgeDist(pt, rings); if (d > bd) { bd = d; best = pt; }
+  }
+  return best || outer.reduce((s, p) => [s[0] + p[0] / outer.length, s[1] + p[1] / outer.length], [0, 0]);
+};
 
 export async function findParcel({ county, town, section, landno }, proxy) {
   const src = SOURCES[county];
@@ -94,6 +118,15 @@ export async function findParcel({ county, town, section, landno }, proxy) {
     } catch (e) { return { ok: false, why: "連線失敗（" + e.message + "），可能被瀏覽器擋下，請改用手動填寫", err: true }; }
   }
   return { ok: false, why: "查無此地號（地段名稱或地號格式可能不同）" };
+}
+
+// 查整個地號範圍跨了哪些分區（只回傳分區名稱）
+export async function zonesOfParcel(county, rings, proxy) {
+  const src = SOURCES[county];
+  if (!src || !src.zone || !rings || !rings.length) return null;
+  const g = JSON.stringify({ rings, spatialReference: { wkid: 4326 } });
+  const url = `${src.zone}?geometry=${encodeURIComponent(g)}&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=false&f=json`;
+  try { const j = await get(url, proxy); return [...new Set((j.features || []).map(f => src.zoneName(f.attributes)).filter(Boolean))]; } catch { return null; }
 }
 
 export async function findZone(county, lon, lat, proxy) {

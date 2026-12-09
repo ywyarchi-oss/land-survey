@@ -72,6 +72,9 @@ eq("非都市：退縮不適用", FN.front.text, "非都市土地，不適用。
 
 // ── 其他
 eq("分區簡稱", ["第1-B種住宅區", "第二之A種住宅區", "第三之一種商業區", "住宅區"].map(zoneShort), ["1-B", "2-A", "3-1", "住宅區"]);
+{ const { planZone, plansOf } = await import("../web/js/data/plans.js");
+  const hit = plansOf("臺中市").filter(p => planZone(p, "第一之B種住宅區"));
+  eq("市府分區名稱「第一之B種」對到範本「第1-B種」（單元二）", hit.map(p => planZone(p, "第一之B種住宅區") + "@" + p.name.includes("單元二")), ["第1-B種住宅區@true"]); }
 eq("範本數量（彰化 20＋臺中 143）", PLAN_AREAS.length, 163);
 eq("找計畫區", !!findPlan("臺中市", "台中市都市計畫（整體開發地區單元一）細部計畫"), true);
 eq("航空自動判斷：西屯近台中機場", autoEnv({ lat: 24.16, lon: 120.64 }, {}).limit.pick.air, "near");

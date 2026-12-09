@@ -76,6 +76,11 @@ export function planExtra(plan, zone) {
   return out;
 }
 
+// 分區比對用：國字數字轉阿拉伯數字、「之」轉「-」、去空白（市府資料「第一之B種住宅區」＝範本「第1-B種住宅區」）
+export const zoneKey = z => String(z || "").replace(/\s/g, "").replace(/[一二三四五六七八九]/g, c => "一二三四五六七八九".indexOf(c) + 1).replace(/之/g, "-").replace(/臺/g, "台");
+// 在計畫區範本裡找同一個分區，回傳範本用的名稱
+export const planZone = (plan, z) => plan && plan.zones ? Object.keys(plan.zones).find(k => zoneKey(k) === zoneKey(z)) || null : null;
+
 // 分區簡稱：第1-B種住宅區 → 1-B；第二之A種住宅區 → 2-A；住宅區 → 住宅區
 const CN = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 export function zoneShort(zone) {

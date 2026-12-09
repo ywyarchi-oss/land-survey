@@ -121,12 +121,38 @@ export async function findParcel({ county, town, section, landno }, proxy) {
 }
 
 // 查整個地號範圍跨了哪些分區（只回傳分區名稱）
+// 作法：在地號範圍內取幾個離邊界有一段距離的點分別查（直接用範圍查會把只碰到邊界的隔壁分區也算進來）
 export async function zonesOfParcel(county, rings, proxy) {
   const src = SOURCES[county];
   if (!src || !src.zone || !rings || !rings.length) return null;
-  const g = JSON.stringify({ rings, spatialReference: { wkid: 4326 } });
-  const url = `${src.zone}?geometry=${encodeURIComponent(g)}&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=false&f=json`;
-  try { const j = await get(url, proxy); return [...new Set((j.features || []).map(f => src.zoneName(f.attributes)).filter(Boolean))]; } catch { return null; }
+  const pts = interiorPoints(rings, 5);
+  if (!pts.length) return null;
+  try {
+    const zs = await Promise.all(pts.map(([x, y]) => findZone(county, x, y, proxy).then(z => z.ok && z.zone ? z.zone : null)));
+    return [...new Set(zs.filter(Boolean))];
+  } catch { return null; }
+}
+// 地號範圍內離邊界至少「最遠距離的 40%」的點，平均分散取 n 個
+function interiorPoints(rings, n) {
+  const outer = rings[0] || [];
+  if (!outer.length) return [];
+  const xs = outer.map(p => p[0]), ys = outer.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const cand = [];
+  for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) {
+    const pt = [x0 + (x1 - x0) * i / 24, y0 + (y1 - y0) * j / 24];
+    if (inRing(pt, outer) && !rings.slice(1).some(h => inRing(pt, h))) cand.push({ pt, d: edgeDist(pt, rings) });
+  }
+  if (!cand.length) return [];
+  const md = Math.max(...cand.map(c => c.d));
+  const ok = cand.filter(c => c.d >= md * 0.4);
+  const out = [ok.sort((a, b) => b.d - a.d)[0]];
+  while (out.length < n && out.length < ok.length) {   // 每次挑離已選點最遠的
+    let best = null, bd = -1;
+    for (const c of ok) { const d = Math.min(...out.map(o => Math.hypot(c.pt[0] - o.pt[0], c.pt[1] - o.pt[1]))); if (d > bd) { bd = d; best = c; } }
+    if (!best || bd === 0) break; out.push(best);
+  }
+  return out.map(c => c.pt);
 }
 
 export async function findZone(county, lon, lat, proxy) {

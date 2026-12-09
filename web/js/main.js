@@ -2,7 +2,7 @@
 import { store, newCase } from "./store.js";
 import { compute, fmt } from "./engine.js";
 import { renderReport } from "./report.js";
-import { plansOf, findPlan, PLAN_AREAS } from "./data/plans.js";
+import { plansOf, findPlan, planZone } from "./data/plans.js";
 import { USE_GROUPS } from "./data/uses.js";
 import { ENV_ITEMS, autoEnv, optText } from "./env.js";
 import { ENV_REFS } from "./data/regional.js";
@@ -281,7 +281,7 @@ function matchPlan(county, planName, zone) {
   const list = plansOf(county);
   const exact = list.find(p => p.name === planName);
   if (exact) return exact;
-  const withZone = zone ? list.filter(p => p.zones && p.zones[zone]) : [];
+  const withZone = zone ? list.filter(p => planZone(p, zone)) : [];
   if (withZone.length === 1) return withZone[0];
   const n = String(planName || "").replace(/\s/g, "");
   if (n) {
@@ -324,11 +324,12 @@ async function lookup(i) {
       l.urban = true;
       const plan = matchPlan(C.county, z.plan || "", z.zone || "");
       l.plan = plan ? plan.name : "";
-      l.zone = z.zone || "";
-      const zz = plan && plan.zones[z.zone];
+      const tz = planZone(plan, z.zone);
+      l.zone = tz || z.zone || "";
+      const zz = tz && plan.zones[tz];
       if (zz) { l.bc = zz[0]; l.far = zz[1]; } else { l.bc = ""; l.far = ""; }
       if (z.bc) l.bc = parseFloat(z.bc); if (z.far) l.far = parseFloat(z.far);
-      const cands = plansOf(C.county).filter(p => p.zones && p.zones[z.zone]);
+      const cands = plansOf(C.county).filter(p => planZone(p, z.zone));
       msg.push(`分區 ${z.zone || "?"}${plan ? `（${plan.name}）` : `（市府資料的計畫名稱：${z.plan || "無"}；系統範本中有「${z.zone}」的計畫區共 ${cands.length} 個，請自行選擇）`}`);
       const zs = await zonesOfParcel(C.county, r.rings, proxy);
       if (zs && zs.length > 1) msg.push(`⚠ 此地號跨越 ${zs.length} 個分區：${zs.join("、")}，請確認`);

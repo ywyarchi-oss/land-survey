@@ -1,0 +1,34 @@
+# 把 web/ 資料夾發布成網站（GitHub Pages）
+name: 發布網站
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      # 防止瀏覽器沿用舊版：每次發布在 css／js 網址後加上版本號
+      - name: 加上版本號
+        run: |
+          V=$(git rev-parse --short HEAD)
+          sed -i -E "s#(css/[a-z]+\.css|js/main\.js)\"#\1?v=$V\"#g" web/index.html
+          sed -i -E "s#(from \"\.\.?/[^\"]+\.js)\"#\1?v=$V\"#g" web/js/*.js web/js/data/*.js
+          grep -n "?v=" web/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: dep
+        uses: actions/deploy-pages@v4

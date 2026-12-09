@@ -1,0 +1,81 @@
+// 自動測試：node tests/run.mjs（必須全部通過）
+import { compute, zoneGroups } from "../web/js/engine.js";
+import { XITUN } from "../web/js/sample.js";
+import { judgeUse } from "../web/js/data/uses.js";
+import { renderReport } from "../web/js/report.js";
+import { zoneShort, findPlan, PLAN_AREAS } from "../web/js/data/plans.js";
+import { autoEnv } from "../web/js/env.js";
+
+let pass = 0, fail = 0;
+const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); ok ? pass++ : fail++; console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : `\n    得到：${JSON.stringify(got)}\n    應為：${JSON.stringify(want)}`}`); };
+const has = (name, text, part) => eq(name, String(text).includes(part), true);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+// ── 驗收案例：西屯福順段 191、192（範本報告）
+const F = compute(XITUN);
+eq("基地面積合計", +F.area.toFixed(2), 818.62);
+eq("最大建築面積 409.31", +F.maxBldg.toFixed(2), 409.31);
+eq("容積：分區不同分開算 199.52 + 1,435.17", F.groups.map(g => +g.farArea.toFixed(2)), [199.52, 1435.17]);
+eq("最大容積 1,634.69", +F.maxFar.toFixed(2), 1634.69);
+eq("土地類別", F.landType.text, "第2-A、1-B住宅區");
+eq("地段地號", F.landno.text, "福順段 191(1-B)、192(2-A)地號");
+eq("案名自動產生", F.title.text, "台中市西屯區　福順段　店鋪設立法令調查");
+eq("前院", F.front.text, "6 M。其中應留設4 M無遮簷人行步道。");
+eq("後院", F.rear.text, "3M。");
+has("側院分地號", F.side.text, "191(1-B)：1.5M");
+eq("汽車停車算式", F.car.text, "(樓地板面積280.84/150)= 1.87");
+eq("汽車停車 2 部", F.carN, 2);
+eq("裝卸免設", F.loadingN, 0);
+has("雨水 36.84", F.rain.text, "36.84");
+has("固碳照公式 135.07", F.green.text, "0.5*818.62*(1-50%)*0.66=135.07");
+has("免都審", F.urbanDesign.text, "故免都市設計審議審查");
+eq("評估結果 OK", F.result, "OK");
+has("結論：停車", F.conclusion.text, "本案法定汽車停車位為2台。");
+has("結論：退縮", F.conclusion.text, "退縮：前院6 M(含4M無遮簷人行道)、側院1.5M(僅191地號)、後院3M。");
+has("結論：禁限建放最後", F.conclusion.text.split("\n").at(-1), "航空、海岸、山區、軍事禁限建範圍需發文確認");
+has("活動斷層文字", F.env_fault.text, "本案距離大甲活動斷層(第一類)約8km，距離車籠埔斷層(第一類)約10km。");
+eq("地質敏感紅字", F.env_geo.red, true);
+eq("參考法令代號 A～M", F.refs.map(r => r.key).join(""), "ABCDEFGHIJKLM");
+eq("報告 3 頁", (renderReport(F, XITUN).match(/class="page"/g) || []).length, 3);
+
+// ── 分區相同合併、不同分開
+const same = clone(XITUN); same.lots[0].zone = "第二之A種住宅區"; same.lots[0].far = 220; same.lots[0].plan = same.lots[1].plan;
+eq("分區相同合併為一組", zoneGroups(same).length, 1);
+eq("分區相同：容積 818.62×220%", +compute(same).maxFar.toFixed(2), 1800.96);
+
+// ── NG 判斷
+const big = clone(XITUN); big.uses[0].totalFloor = 1200;
+eq("店鋪超過 1,000 ㎡（大型商店）→ NG", compute(big).result, "NG");
+const food = clone(XITUN); food.uses[0].group = "B-3";
+eq("土管限制飲食店 → NG", compute(food).result, "NG");
+has("只有部分分區允許時註明地號", compute(food).conclusion.text, "不可設置");
+const over = clone(XITUN); over.uses[0].bldg = 500;
+eq("建築面積超過 → NG", compute(over).result, "NG");
+const far = clone(XITUN); far.uses[0].gfa = 2000;
+eq("容積超過 → NG", compute(far).result, "NG");
+const small = clone(XITUN); small.lots = [{ ...small.lots[0], area: 120 }];
+eq("未達最小開發規模 → NG", compute(small).result, "NG");
+const ovr = clone(XITUN); ovr.overrides = { front: "人工修改" };
+eq("人工修正取代系統值", compute(ovr).front.text, "人工修改");
+
+// ── 用途判斷
+eq("住宅區工廠不允許", judgeUse({ group: "C-2", totalFloor: 100 }, { urban: true, zone: "第二種住宅區" }).s, "ng");
+eq("商業區店鋪允許", judgeUse({ group: "G-3", totalFloor: 3000 }, { urban: true, zone: "第二種商業區" }).s, "ok");
+eq("丁種建築用地住宅不允許", judgeUse({ group: "H-2", totalFloor: 100 }, { urban: false, landUse: "丁種建築用地" }).s, "ng");
+eq("農牧用地不得建築", judgeUse({ group: "G-3", totalFloor: 100 }, { urban: false, landUse: "農牧用地" }).s, "ng");
+
+// ── 非都市土地
+const nu = clone(XITUN); nu.lots = [{ landno: "1434", area: 1828.85, urban: false, district: "特定農業區", landUse: "甲種建築用地", bc: 60, far: 240 }];
+const FN = compute(nu);
+eq("非都市：最大容積", +FN.maxFar.toFixed(2), 4389.24);
+eq("非都市：退縮不適用", FN.front.text, "非都市土地，不適用。");
+
+// ── 其他
+eq("分區簡稱", ["第1-B種住宅區", "第二之A種住宅區", "第三之一種商業區", "住宅區"].map(zoneShort), ["1-B", "2-A", "3-1", "住宅區"]);
+eq("範本數量（彰化 20＋臺中 143）", PLAN_AREAS.length, 163);
+eq("找計畫區", !!findPlan("臺中市", "台中市都市計畫（整體開發地區單元一）細部計畫"), true);
+eq("航空自動判斷：西屯近台中機場", autoEnv({ lat: 24.16, lon: 120.64 }, {}).limit.pick.air, "near");
+eq("航空自動判斷：彰化市遠離機場", autoEnv({ lat: 24.08, lon: 120.54 }, {}).limit.pick.air, "no");
+
+console.log(`\n${pass} 項通過，${fail} 項失敗`);
+process.exit(fail ? 1 : 0);

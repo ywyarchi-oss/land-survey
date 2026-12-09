@@ -1,0 +1,15 @@
+# 每次修改程式都自動跑驗收測試（西屯範本案例等）
+name: 自動測試
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node tests/run.mjs

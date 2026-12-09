@@ -1,0 +1,23 @@
+# 環境查詢圖資探測（手動執行）：檢查政府開放圖資能否下載、格式為何，結果寫在 docs/圖資探測結果.md
+# 用途：開發環境連不到政府網站，部署後在 GitHub 上跑一次，Claude 依結果接上自動判斷。
+name: 環境圖資探測
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/probe-geo.mjs
+      - name: 存檔
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add docs/圖資探測結果.md
+          git commit -m "環境圖資探測結果" || echo "沒有變更"
+          git pull --rebase && git push

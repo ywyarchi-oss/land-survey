@@ -1,0 +1,61 @@
+:root { --bd: #d6dae0; --mut: #667; --acc: #2f6fde; --bg: #f4f5f7; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Microsoft JhengHei", "微軟正黑體", "Noto Sans CJK TC", "PingFang TC", sans-serif; font-size: 14px; color: #1d2026; background: var(--bg); }
+.top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--bd); }
+.top .brand { font-weight: 700; font-size: 16px; margin-right: 6px; }
+.top select { max-width: 260px; }
+.top .sp { flex: 1; }
+button, .btn { font: inherit; padding: 5px 11px; border: 1px solid var(--bd); background: #fff; border-radius: 6px; cursor: pointer; }
+button:hover, .btn:hover { border-color: var(--acc); }
+button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+button.danger { color: #c62828; }
+button.small { padding: 2px 8px; font-size: 12px; }
+#app { display: grid; grid-template-columns: minmax(380px, 520px) 1fr; gap: 12px; padding: 12px; align-items: start; }
+#form { display: flex; flex-direction: column; gap: 10px; }
+.card { background: #fff; border: 1px solid var(--bd); border-radius: 8px; padding: 10px 12px; }
+.card h2 { font-size: 15px; margin: 0 0 8px; }
+.card2 { border: 1px solid #e6e8ec; border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: #fafbfc; }
+.row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0; }
+.row label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.row label.grow { flex: 1; min-width: 200px; }
+.row label.grow input, .row label.grow select { flex: 1; min-width: 0; }
+input, select, textarea { font: inherit; padding: 4px 6px; border: 1px solid #c8cdd4; border-radius: 5px; background: #fff; }
+textarea { width: 100%; }
+.w3 { width: 4em; } .w4 { width: 4.5em; } .w6 { width: 7em; } .w7 { width: 7.5em; } .w8 { width: 9em; } .w9 { width: 11em; } .w10 { width: 14em; }
+label.chk { gap: 4px; white-space: normal; }
+.hint { color: var(--mut); font-size: 12px; margin: 4px 0; }
+.hint a { color: var(--acc); }
+.msg { font-size: 12px; padding: 3px 6px; border-radius: 4px; margin-top: 4px; }
+.msg.ok { background: #e8f5e9; color: #1b5e20; }
+.msg.warn { background: #fff3e0; color: #8a4b00; }
+.env .envh { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.env .links a { font-size: 12px; color: var(--acc); }
+.env select { max-width: 100%; }
+.env details { margin-top: 4px; font-size: 13px; }
+#preview { position: sticky; top: 56px; background: #8d939b; border-radius: 8px; padding: 8px; max-height: calc(100vh - 70px); overflow: auto; }
+.status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #fff; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; font-size: 13px; }
+.status .res { font-weight: 700; padding: 1px 10px; border-radius: 4px; color: #fff; }
+.status .res.ok { background: #4c9a2a; } .status .res.ng { background: #c62828; }
+.status .ngr { color: #c62828; }
+.status .vchip { background: #fff3cd; border: 1px dashed #f0a500; border-radius: 4px; padding: 0 6px; }
+.status .hint { margin: 0; }
+.scaler { overflow: hidden; }
+dialog { border: 1px solid var(--bd); border-radius: 8px; width: min(640px, 94vw); }
+dialog .dlgh { font-weight: 700; margin-bottom: 6px; }
+dialog code { font-weight: 400; color: var(--mut); font-size: 12px; }
+.appfoot { color: var(--mut); font-size: 12px; padding: 4px 14px 16px; }
+@media (max-width: 900px) {
+  #app { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  #form { min-width: 0; }
+  .row label { white-space: normal; flex-wrap: wrap; max-width: 100%; }
+  .row label.grow { min-width: 0; flex-basis: 100%; }
+  input, select { max-width: 100%; }
+  .top select { max-width: 100%; flex-basis: 100%; }
+  #preview { position: static; max-height: none; }
+}
+@media print {
+  .top, #form, .status, .appfoot, dialog { display: none !important; }
+  body, #app, #preview { background: #fff; padding: 0; margin: 0; display: block; max-height: none; overflow: visible; }
+  .scaler { height: auto !important; overflow: visible; }
+  #report { transform: none !important; width: auto !important; }
+}

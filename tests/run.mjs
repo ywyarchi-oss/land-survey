@@ -77,5 +77,25 @@ eq("找計畫區", !!findPlan("臺中市", "台中市都市計畫（整體開發
 eq("航空自動判斷：西屯近台中機場", autoEnv({ lat: 24.16, lon: 120.64 }, {}).limit.pick.air, "near");
 eq("航空自動判斷：彰化市遠離機場", autoEnv({ lat: 24.08, lon: 120.54 }, {}).limit.pick.air, "no");
 
+// ── 環境查詢自動判斷（使用 web/data/geo 的開放圖資；沒有圖資時略過）
+import { existsSync, readFileSync } from "node:fs";
+import { judge, setLoader, applyAuto, distanceM } from "../web/js/geo.js";
+const GEO = new URL("../web/", import.meta.url).pathname;
+eq("距離：點到點 1 度緯度約 110.6 km", Math.round(distanceM({ type: "Point", coordinates: [120, 25] }, [120, 24]) / 100) / 10, 110.6);
+if (existsSync(GEO + "data/geo/sensitive_G.json")) {
+  setLoader(async p => JSON.parse(readFileSync(GEO + p, "utf8")));
+  const r = await judge([120.627, 24.180], "臺中市");          // 西屯安和路附近
+  eq("西屯：地下水補注地質敏感區", r.geo.pick.geo, "water");
+  eq("西屯：低度液化", r.geo.pick.liq, "low");
+  eq("西屯：最近斷層為大甲斷層約 8 km", [r.fault.faults[0].name, r.fault.faults[0].km], ["大甲斷層", "8"]);
+  eq("臺中不自動判斷山坡地（水保署圖資不含六都）", r.slope, undefined);
+  const b = await judge([120.575, 24.07], "彰化縣");            // 八卦山
+  eq("八卦山：山坡地", b.slope.pick.v, "yes");
+  const env = applyAuto({ geo: { pick: { geo: "no" }, manual: true } }, r);
+  eq("手動選過的項目不覆蓋", env.geo.pick.geo, "no");
+  const c2 = clone(XITUN); c2.env = applyAuto({}, r);
+  has("報告註明依開放圖資判斷", compute(c2).conclusion.text, "依政府開放圖資自動判斷");
+} else console.log("（沒有圖資，略過環境自動判斷測試）");
+
 console.log(`\n${pass} 項通過，${fail} 項失敗`);
 process.exit(fail ? 1 : 0);

@@ -42,7 +42,7 @@ export const ENV_ITEMS = [
   },
   {
     id: "heritage", label: "古蹟/歷史建物/遺址等", refs: ["heritage"],
-    subs: [{ id: "v", opts: { no: "本案周邊無古蹟、歷史建築及考古遺址。", near: "鄰近考古遺址，需發文確認是否需對應。", in: "位於文化資產範圍內，需依文化資產保存法辦理。" }, red: ["near", "in"] }]
+    subs: [{ id: "v", opts: { no: "本案周邊無古蹟、歷史建築及考古遺址。", near: "鄰近{kind}{detail}，需發文確認是否需對應。", in: "位於文化資產範圍內，需依文化資產保存法辦理。" }, red: ["near", "in"] }]
   },
   { id: "license", label: "執照存根查詢", refs: ["license"], subs: [{ id: "v", opts: { no: "無", yes: "有既有執照存根（請填寫）" } }] }
 ];
@@ -54,7 +54,7 @@ const CONCL = {
   "geo.geo.slide": "本案位於山崩與地滑地質敏感區，需地質調查審查。",
   "slope.v.yes": "本案位於山坡地範圍，需辦理水土保持。",
   "flood.v.yes": "本案位於淹水潛勢範圍，建議提高地面層高程。",
-  "heritage.v.near": "鄰近考古遺址，需發文確認是否需對應。",
+  "heritage.v.near": "鄰近{kind}，需發文確認是否需對應。",
   "heritage.v.in": "本案位於文化資產範圍內，需依文化資產保存法辦理。"
 };
 const NG = {
@@ -68,6 +68,7 @@ export const UNKNOWN = "（待查詢）";
 // 依使用者選擇產生報告文字
 export function envText(item, v = {}) {
   const out = { text: "", concl: "", ng: "", red: false, unknown: false };
+  out.byGeo = !!v.byGeo;
   if (v.text) { out.text = v.text; out.red = !!v.red; out.concl = v.concl || ""; return out; }
   const pick = v.pick || {};
   if (item.faults) {
@@ -92,9 +93,9 @@ export function envText(item, v = {}) {
   for (const s of item.subs) {
     const k = pick[s.id];
     if (!k) { out.unknown = true; lines.push(UNKNOWN); continue; }
-    lines.push(s.opts[k]);
+    lines.push(s.opts[k].replace("{kind}", v.nearKind || "考古遺址").replace("{detail}", v.detail ? `（${v.detail}）` : ""));
     if ((s.red || []).includes(k)) out.red = true;
-    const c = CONCL[`${item.id}.${s.id}.${k}`]; if (c) concl.push(c);
+    const c = CONCL[`${item.id}.${s.id}.${k}`]; if (c) concl.push(c.replace("{kind}", v.nearKind || "考古遺址"));
   }
   out.text = lines.join("\n");
   out.concl = concl.join("");

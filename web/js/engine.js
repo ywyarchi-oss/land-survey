@@ -201,6 +201,7 @@ export function compute(c) {
     put("env_" + it.id, v.text, it.src, v.unknown);
     F["env_" + it.id].red = v.red;
     envConcl.push(v.concl || "");
+    if (v.byGeo) F.usedGeo = true;
     if (v.ng) ng.push(v.ng);
   }
   // 都市設計審議
@@ -231,7 +232,8 @@ export function compute(c) {
     if (fr.fronts[0].rear) parts.push(`後院${fr.fronts[0].rear}M`);
     concl.push(`退縮：${parts.join("、")}。`);
   }
-  concl.push(...[...envConcl.slice(1), envConcl[0]].filter(Boolean));   // 禁限建（第一項）放最後，同範本
+  concl.push(...[...envConcl.slice(1), envConcl[0]].filter(Boolean));
+  if (F.usedGeo) concl.push("環境、災害項目依政府開放圖資自動判斷，僅供參考，以主管機關公告為準。");   // 禁限建（第一項）放最後，同範本
   // 評估結果
   const okNg = ng.length ? "NG" : "OK";
   F.result = okNg; F.ngReasons = ng;

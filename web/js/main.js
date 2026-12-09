@@ -8,6 +8,7 @@ import { ENV_ITEMS, autoEnv } from "./env.js";
 import { ENV_REFS } from "./data/regional.js";
 import { findParcel, findZone, MANUAL_LINKS } from "./lookup.js";
 import { XITUN } from "./sample.js";
+import { judge, applyAuto } from "./geo.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -154,7 +155,12 @@ function renderForm() {
       <div class="row"><label>綠化困難面積 Ap ${num("ap", 'class="w6"')} m²（選填）</label></div>
     </section>
     <section class="card"><h2>環境、災害、禁限建查詢</h2>
-      <p class="hint">依各查詢網站結果選擇；航空依基地與機場距離自動判斷（地號查詢成功後）。</p>
+      <div class="row">
+        <label class="grow">基地座標（緯度, 經度）<input id="coordIn" value="${esc(C.coord ? `${C.coord.lat}, ${C.coord.lon}` : "")}" placeholder="例：24.1800, 120.6270"></label>
+        <button data-act="autoEnv" class="primary">自動判斷</button>
+      </div>
+      <p class="hint">地號查詢成功會自動帶入座標；查不到時可在 <a href="https://www.google.com/maps" target="_blank" rel="noopener">Google 地圖</a> 對基地按右鍵，點第一行的座標複製後貼上。自動判斷：地質敏感區、土壤液化、活動斷層距離、山坡地（彰化、雲林）、文化資產、航空；淹水、高鐵、公路、執照存根請依網站查詢選擇。手動改過的項目不會被覆蓋。</p>
+      ${C.geoMsg ? `<div class="msg ${C.geoOk ? "ok" : "warn"}">${esc(C.geoMsg)}</div>` : ""}
       ${envHtml()}
     </section>`;
 }
@@ -192,6 +198,7 @@ document.addEventListener("input", e => {
   let v = t.type === "checkbox" ? t.checked : t.value;
   if (t.dataset.bool) v = v === "true";
   setP(C, p, v);
+  const em = p.match(/^env\.([a-z]+)\./); if (em && C.env[em[1]]) C.env[em[1]].manual = true;
   if (t.dataset.zone != null) {   // 選分區 → 帶入建蔽、容積
     const l = C.lots[+t.dataset.zone], plan = findPlan(C.county, l.plan), z = plan && plan.zones[v];
     if (z) { l.bc = z[0]; l.far = z[1]; touch(true); return; }
@@ -227,6 +234,14 @@ document.addEventListener("click", async e => {
   if (act === "delUse") { C.uses.splice(i, 1); touch(true); return; }
   if (act === "addFault") { C.env.fault = C.env.fault || {}; C.env.fault.faults = [...(C.env.fault.faults || [{}, {}]), {}]; touch(true); return; }
   if (act === "lookup") { await lookup(i); return; }
+  if (act === "autoEnv") {
+    const m = ($("#coordIn").value || "").match(/(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) { C.geoMsg = "請輸入座標，例如 24.1800, 120.6270"; C.geoOk = false; touch(true); return; }
+    let a = +m[1], b = +m[2]; if (a > 90) [a, b] = [b, a];
+    C.coord = { lat: a, lon: b };
+    for (const id of Object.keys(C.env || {})) if (C.env[id]) delete C.env[id].manual;   // 按「自動判斷」＝全部重新判斷
+    await runGeo(); return;
+  }
   if (b.dataset.k && b.closest("#report")) editField(b.dataset.k);
 });
 
@@ -261,6 +276,21 @@ function editField(k) {
   };
 }
 
+// 依座標自動判斷環境項目
+async function runGeo() {
+  if (!C.coord) return;
+  C.geoMsg = "判斷中…"; C.geoOk = true; renderForm();
+  try {
+    const res = await judge([C.coord.lon, C.coord.lat], C.county);
+    if (C.env.limit && !C.env.limit.manual && C.env.limit.pick) delete C.env.limit.pick.air;
+    C.env = applyAuto(autoEnv(C.coord, C.env), res);
+    const n = Object.keys(res).length;
+    C.geoMsg = n ? `已依開放圖資自動判斷 ${n} 項（座標 ${C.coord.lat}, ${C.coord.lon}），請核對。` : "讀不到圖資，請稍後再試或手動選擇。";
+    C.geoOk = !!n;
+  } catch (e) { C.geoMsg = "自動判斷失敗：" + e.message; C.geoOk = false; }
+  store.save(C); touch(true);
+}
+
 // 地號查詢
 async function lookup(i) {
   const l = C.lots[i];
@@ -273,7 +303,7 @@ async function lookup(i) {
   if (r.regArea) { l.area = r.regArea; msg.push(`面積 ${r.regArea} m²`); }
   if (r.center) {
     l.center = { lon: r.center[0], lat: r.center[1] };
-    C.env = autoEnv(l.center, C.env);
+    if (i === 0 || !C.coord) C.coord = { lat: +r.center[1].toFixed(6), lon: +r.center[0].toFixed(6) };
     const z = await findZone(C.county, r.center[0], r.center[1], proxy);
     if (z.ok && z.urban) {
       l.urban = true;
@@ -290,6 +320,7 @@ async function lookup(i) {
   }
   l.lookupMsg = `自動查得，待確認：${msg.join("；")}`; l.lookupOk = true;
   touch(true);
+  if (C.coord) await runGeo();
 }
 
 // 啟動

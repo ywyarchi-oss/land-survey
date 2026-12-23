@@ -6,7 +6,7 @@ import { plansOf, findPlan, planZone } from "./data/plans.js";
 import { USE_GROUPS } from "./data/uses.js";
 import { ENV_ITEMS, autoEnv, optText } from "./env.js";
 import { ENV_REFS } from "./data/regional.js";
-import { findParcel, findZone, zonesOfParcel, findParcelAt, MANUAL_LINKS } from "./lookup.js";
+import { findParcel, findZone, zonesOfParcel, findParcelAt, zonesNear, MANUAL_LINKS } from "./lookup.js";
 import { detectRoads, osmWays } from "./roads.js";
 import { XITUN } from "./sample.js";
 import { judge, applyAuto } from "./geo.js";
@@ -410,18 +410,21 @@ async function runRoads() {
   const bbox = [Math.min(...pts.map(p => p[0])) - pad, Math.min(...pts.map(p => p[1])) - pad, Math.max(...pts.map(p => p[0])) + pad, Math.max(...pts.map(p => p[1])) + pad];
   let ways = null, osmErr = "";
   try { ways = await osmWays(bbox); } catch (e) { osmErr = e.message; }
+  const zbox = [bbox[0] - 0.0004, bbox[1] - 0.0004, bbox[2] + 0.0004, bbox[3] + 0.0004];
+  const zones = lots.some(l => l.urban !== false) ? await zonesNear(C.county, zbox, proxy) : null;
   let res;
   try {
     res = await detectRoads(lots, {
+      zones,
       zoneAt: async (lon, lat) => { const z = await findZone(C.county, lon, lat, proxy, { geometry: true }); return z.ok ? z : null; },
       parcelAt: (lon, lat) => findParcelAt(C.county, lon, lat, proxy),
       ways
     });
   } catch (e) { res = { ok: false, why: e.message }; }
   if (!res.ok) { C.roadMsg = "自動判斷臨路失敗：" + res.why; C.roadOk = false; touch(true); return; }
-  if (!res.roads.length) { C.roadMsg = `基地外圍 ${res.edges} 個邊都沒有找到道路（可能是袋地，或縣市圖資沒有道路資料）。請手動填寫。${osmErr ? "（開放街圖讀取失敗：" + osmErr + "）" : ""}`; C.roadOk = false; touch(true); return; }
+  if (!res.roads.length) { C.roadMsg = `基地外圍 ${res.edges} 個邊都沒有找到道路（可能是袋地，或縣市圖資沒有道路資料）。請手動填寫。（附近分區 ${zones ? zones.length : "讀取失敗"} 筆）${osmErr ? "（開放街圖讀取失敗：" + osmErr + "）" : ""}`; C.roadOk = false; touch(true); return; }
   C.roads = res.roads.map(r => ({ name: r.name, width: r.width, role: r.role, auto: true, note: `${r.kind}・${r.src}${r.raw ? `，量測約 ${r.raw.toFixed(1)} m` : "，路寬量不到，請填寫"}，臨接長度約 ${r.frontage} m（${r.lots.join("、")} 地號）` }));
-  C.roadMsg = `找到 ${res.roads.length} 條臨接道路，已填入，請核對路名與路寬。${osmErr ? "（開放街圖讀取失敗，路名可能空白：" + osmErr + "）" : ""}`; C.roadOk = !osmErr;
+  C.roadMsg = `找到 ${res.roads.length} 條臨接道路，已填入，請核對路名與路寬。（附近分區 ${zones ? zones.length : "讀取失敗"} 筆）${osmErr ? "（開放街圖讀取失敗，路名可能空白：" + osmErr + "）" : ""}`; C.roadOk = !osmErr;
   store.save(C); touch(true);
 }
 

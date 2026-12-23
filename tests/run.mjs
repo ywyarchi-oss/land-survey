@@ -81,6 +81,12 @@ import { detectRoads, snapWidth } from "../web/js/roads.js";
   });
   eq("臨路：找到兩條路，最寬為面前道路", res.roads.map(r => [r.name, r.width, r.role]), [["甲路", 12, "面前道路"], ["乙巷", 6, "側面道路"]]);
   eq("臨路：本案地號之間的共用邊不算", res.roadEdges, 3);
+  // 道路不畫範圍：只有兩側住宅區，中間 15 m 空隙
+  const resGap = await detectRoads([{ landno: "9", rings: rect(0, 0, 20, 30) }], {
+    zones: [{ zone: "第二種住宅區", attrs: {}, rings: rect(-50, 0, 80, 60) }, { zone: "第二種住宅區", attrs: {}, rings: rect(-50, -75, 80, -15) }],
+    parcelAt: async () => ({ attrs: {} }), ways: [{ name: "丙路", pts: [ll([-50, -7.5]), ll([80, -7.5])] }]
+  });
+  eq("臨路：分區之間的道路空隙量出 15 m", resGap.roads.map(r => [r.name, r.width]), [["丙路", 15]]);
   eq("路寬對到常見寬度", [snapWidth(11.7), snapWidth(9.1), snapWidth(15.3)], [12, 9.1, 15]);
 }
 

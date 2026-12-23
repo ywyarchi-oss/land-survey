@@ -173,6 +173,22 @@ export async function findZone(county, lon, lat, proxy, opt = {}) {
   } catch (e) { return { ok: false, why: "連線失敗（" + e.message + "）", err: true }; }
 }
 
+// 一個範圍內所有分區（含範圍形狀），臨路判斷量「分區之間的道路空隙」用
+export async function zonesNear(county, bbox, proxy) {
+  const src = SOURCES[county];
+  if (!src) return null;
+  const [w, s, e, n] = bbox;
+  const env = `${w},${s},${e},${n}`;
+  const url = src.identify
+    ? `${src.identify}?geometry=${encodeURIComponent(JSON.stringify({ xmin: w, ymin: s, xmax: e, ymax: n, spatialReference: { wkid: 4326 } }))}&geometryType=esriGeometryEnvelope&sr=4326&layers=all:${src.identifyLayer}&tolerance=0&mapExtent=${env}&imageDisplay=800,800,96&returnGeometry=true&f=json`
+    : `${src.zone}?geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&outSR=4326&f=json`;
+  try {
+    const j = await get(url, proxy);
+    if (j.error) return null;
+    return (j.results || j.features || []).filter(f => f.geometry && f.geometry.rings).map(f => ({ zone: src.zoneName(f.attributes) || "", attrs: f.attributes, rings: f.geometry.rings }));
+  } catch { return null; }
+}
+
 // 某一點上的地籍（臨路判斷：找相鄰的「道」地目土地）
 export async function findParcelAt(county, lon, lat, proxy) {
   const src = SOURCES[county];

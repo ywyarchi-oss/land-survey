@@ -1,6 +1,6 @@
 // 土地法規調查系統：畫面
 import { store, newCase } from "./store.js";
-import { compute, fmt } from "./engine.js";
+import { compute, fmt, roadsOf, ROAD_ROLES } from "./engine.js";
 import { renderReport } from "./report.js";
 import { plansOf, findPlan, planZone } from "./data/plans.js";
 import { USE_GROUPS } from "./data/uses.js";
@@ -36,6 +36,7 @@ function open(id) {
   C = id ? store.get(id) : null;
   if (!C) { const l = store.list(); C = l.length ? store.get(l[0].id) : null; }
   if (!C) { C = JSON.parse(JSON.stringify(XITUN)); store.save(C); }   // 第一次開啟：先放範例案例
+  if (!Array.isArray(C.roads)) { C.roads = roadsOf(C); if (!C.roads.length) C.roads = [{ name: "", width: "", role: "面前道路" }]; delete C.front; delete C.side; store.save(C); }
   location.hash = C.id;
   renderAll();
 }
@@ -176,8 +177,13 @@ function renderForm() {
       <p class="hint">分區不同的地號分開計算，再加總；分區相同的地號合併計算。查不到時請手動填寫，查詢網站：${MANUAL_LINKS.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(t)}</a>`).join("、")}</p>
     </section>
     <section class="card"><h2>道路</h2>
-      <div class="row"><label>面前道路 ${inp("front.name", 'class="w8"')}</label><label>路寬 ${num("front.width", 'class="w3"')} m</label></div>
-      <div class="row"><label>側面道路 ${inp("side.name", 'class="w8"')}</label><label>路寬 ${num("side.width", 'class="w3"')} m</label></div>
+      ${C.roads.map((r, i) => `<div class="row">
+        ${sel(`roads.${i}.role`, ROAD_ROLES)}
+        <label>路名 ${inp(`roads.${i}.name`, 'class="w8" placeholder="例：安和路"')}</label>
+        <label>路寬 ${num(`roads.${i}.width`, 'class="w3"')} m</label>
+        ${C.roads.length > 1 ? `<button data-act="delRoad" data-i="${i}" class="danger small">刪除</button>` : ""}
+      </div>`).join("")}
+      <div class="row"><button data-act="addRoad">＋道路</button><span class="hint">退縮、停車依「面前道路」的路寬判斷；有多條面前道路時取第一條。</span></div>
     </section>
     <section class="card"><h2>設計建築概要（想要的機能）</h2>
       ${C.uses.map(useHtml).join("")}
@@ -262,6 +268,8 @@ document.addEventListener("click", async e => {
     const blob = new Blob([JSON.stringify(store.exportAll(), null, 1)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `土地法規調查備份_${new Date().toISOString().slice(0, 10)}.json`; a.click(); return;
   }
+  if (act === "addRoad") { C.roads.push({ name: "", width: "", role: "側面道路" }); touch(true); return; }
+  if (act === "delRoad") { C.roads.splice(i, 1); touch(true); return; }
   if (act === "addLot") { C.lots.push({ landno: "", area: "", urban: true, plan: (C.lots.at(-1) || {}).plan || "", zone: "", bc: "", far: "" }); touch(true); return; }
   if (act === "delLot") { C.lots.splice(i, 1); touch(true); return; }
   if (act === "addUse") { C.uses.push({ label: "", purpose: "", group: "", floors: "", bldg: "", gfa: "", totalFloor: "" }); touch(true); return; }

@@ -27,6 +27,19 @@ function parkingByLaw(group, floor, urban = true) {
   return { n, text: floor <= t[0] ? `樓地板面積${f2(floor)} ≦${t[0]}㎡，免設。` : `(樓地板面積${f2(floor)}−${t[0]})/${t[1]}= ${((floor - t[0]) / t[1]).toFixed(2)}`, src: "技規§59", verify: true };
 }
 
+// 臨接道路：c.roads = [{ name, width, role: "面前道路"|"側面道路"|"背面道路" }]
+// 舊資料只有 c.front／c.side，自動轉換
+export const ROAD_ROLES = ["面前道路", "側面道路", "背面道路"];
+export function roadsOf(c) {
+  if (Array.isArray(c.roads)) return c.roads;
+  return [c.front && { ...c.front, role: "面前道路" }, c.side && { ...c.side, role: "側面道路" }].filter(r => r && (r.name || r.width));
+}
+// 面前道路（決定退縮、停車的路寬）：標為面前道路的第一條；沒有就取最寬的
+export function frontRoad(c) {
+  const rs = roadsOf(c).filter(r => r.name || +r.width);
+  return rs.find(r => (r.role || "面前道路") === "面前道路") || [...rs].sort((a, b) => (+b.width || 0) - (+a.width || 0))[0] || null;
+}
+
 // 依分區（＋建蔽、容積）分組：分區不同分開計算；分區相同合併
 export function zoneGroups(c) {
   const map = new Map();
@@ -70,7 +83,8 @@ export function compute(c) {
   put("client", c.client || "");
   put("date", c.date || "");
   const road = (r, t) => r && r.name ? `(${t})${r.name}${r.width ? ` (${r.width}M)` : ""}` : "";
-  put("location", [`${reg.cityName}${c.town || ""}`, [road(c.front, "面前道路"), road(c.side, "側面道路")].filter(Boolean).join("　/　")].filter(Boolean).join("　"));
+  put("location", [`${reg.cityName}${c.town || ""}`, roadsOf(c).map(r => road(r, r.role || "面前道路")).filter(Boolean).join("　/　")].filter(Boolean).join("　"));
+  const fr = frontRoad(c), frontW = fr && +fr.width ? +fr.width : null;
   put("landno", `${c.section || ""} ${secLots}地號`);
   put("landCount", `(共${(c.lots || []).length}筆)`);
   put("areaNote", c.areaNote ? `(${c.areaNote})` : "");
@@ -134,7 +148,7 @@ export function compute(c) {
   if (!urban) {
     put("front", "非都市土地，不適用。"); put("rear", ""); put("side", "");
   } else {
-    const ctx = g => ({ zone: g.zone, dev: !!c.dev, base: area, roadW: c.front && +c.front.width ? +c.front.width : null });
+    const ctx = g => ({ zone: g.zone, dev: !!c.dev, base: area, roadW: frontW });
     const fronts = groups.map(g => {
       const plan = findPlan(c.county, g.plan); const rule = plan ? pickRule(plan.setback, ctx(g)) : null; const yd = planYard(plan, g.zone) || {};
       let t;
@@ -163,7 +177,7 @@ export function compute(c) {
   // ── 停車
   const fl = design.floor;
   let car;
-  const pRule = mainPlan ? pickRule(mainPlan.parking, { zone: main.zone, dev: !!c.dev, base: area, roadW: c.front ? +c.front.width : null }) : null;
+  const pRule = mainPlan ? pickRule(mainPlan.parking, { zone: main.zone, dev: !!c.dev, base: area, roadW: frontW }) : null;
   if (pRule) car = { n: planParkingCount(pRule, fl), text: parkingFormula(pRule, fl), src: reg.parkingSrc, verify: false };
   else car = parkingByLaw((useMain || {}).group || "H-2", fl, urban);
   put("car", car.text, car.src, car.verify); F.carN = car.n;

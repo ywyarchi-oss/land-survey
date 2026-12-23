@@ -58,6 +58,14 @@ eq("未達最小開發規模 → NG", compute(small).result, "NG");
 const ovr = clone(XITUN); ovr.overrides = { front: "人工修改" };
 eq("人工修正取代系統值", compute(ovr).front.text, "人工修改");
 
+// ── 臨接道路（可多條；舊資料 front／side 相容）
+{
+  const r3 = clone(XITUN); r3.roads.push({ name: "福順路", width: 8, role: "背面道路" });
+  eq("三條道路都列在基地位置", compute(r3).location.text, "台中市西屯區　(面前道路)安和路 (25M)　/　(側面道路)福安東路 (10M)　/　(背面道路)福順路 (8M)");
+  const old = clone(XITUN); delete old.roads; old.front = { name: "安和路", width: 25 }; old.side = { name: "福安東路", width: 10 };
+  eq("舊資料 front／side 仍可用", [compute(old).location.text, compute(old).front.text], [compute(XITUN).location.text, compute(XITUN).front.text]);
+}
+
 // ── 用途判斷
 eq("住宅區工廠不允許", judgeUse({ group: "C-2", totalFloor: 100 }, { urban: true, zone: "第二種住宅區" }).s, "ng");
 eq("商業區店鋪允許", judgeUse({ group: "G-3", totalFloor: 3000 }, { urban: true, zone: "第二種商業區" }).s, "ok");

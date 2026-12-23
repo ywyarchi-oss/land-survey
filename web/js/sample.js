@@ -8,7 +8,7 @@ export const XITUN = {
     { landno: "192", area: 652.35, urban: true, plan: "台中市都市計畫（整體開發地區單元一）細部計畫", zone: "第二之A種住宅區", bc: 50, far: 220 }
   ],
   areaNote: "待土地分割",
-  front: { name: "安和路", width: 25 }, side: { name: "福安東路", width: 10 },
+  roads: [{ name: "安和路", width: 25, role: "面前道路" }, { name: "福安東路", width: 10, role: "側面道路" }],
   uses: [{ label: "Starbucks", purpose: "店鋪", group: "G-3", floors: 1, bldg: 264.46, gfa: 264.46, totalFloor: 280.84 }],
   ap: 0,
   env: {

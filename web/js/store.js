@@ -13,7 +13,7 @@ export const newCase = () => ({
   county: "臺中市", town: "", section: "",
   lots: [{ landno: "", area: "", urban: true, plan: "", zone: "", bc: "", far: "", landUse: "", district: "" }],
   areaNote: "", dev: false,
-  front: { name: "", width: "" }, side: { name: "", width: "" },
+  roads: [{ name: "", width: "", role: "面前道路" }],
   uses: [{ label: "", purpose: "", group: "", floors: "", bldg: "", gfa: "", totalFloor: "" }],
   ap: 0, env: {}, overrides: {}
 });

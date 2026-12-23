@@ -86,6 +86,13 @@ import { detectRoads, snapWidth } from "../web/js/roads.js";
     zones: [{ zone: "第二種住宅區", attrs: {}, rings: rect(-50, 0, 80, 60) }, { zone: "第二種住宅區", attrs: {}, rings: rect(-50, -75, 80, -15) }],
     parcelAt: async () => ({ attrs: {} }), ways: [{ name: "丙路", pts: [ll([-50, -7.5]), ll([80, -7.5])] }]
   });
+  // 北側 30 m 空隙是鐵路（開放街圖有鐵路、沒有道路）→ 不列入
+  const resRail = await detectRoads([{ landno: "9", rings: rect(0, 0, 20, 30) }], {
+    zones: [{ zone: "第二種住宅區", attrs: {}, rings: rect(-50, 0, 80, 30) }, { zone: "第二種住宅區", attrs: {}, rings: rect(-50, -75, 80, -15) }, { zone: "第二種住宅區", attrs: {}, rings: rect(-50, 60, 80, 100) }],
+    parcelAt: async () => ({ attrs: {} }),
+    ways: [{ type: "road", name: "丙路", pts: [ll([-50, -7.5]), ll([80, -7.5])] }, { type: "rail", name: "縱貫線", pts: [ll([-50, 45]), ll([80, 45])] }]
+  });
+  eq("臨路：鐵路空隙不算道路", [resRail.roads.map(r => r.name), resRail.skipped.map(k => k.why)], [["丙路"], ["鐵路"]]);
   eq("臨路：分區之間的道路空隙量出 15 m", resGap.roads.map(r => [r.name, r.width]), [["丙路", 15]]);
   eq("路寬對到常見寬度", [snapWidth(11.7), snapWidth(9.1), snapWidth(15.3)], [12, 9.1, 15]);
 }

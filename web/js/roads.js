@@ -46,11 +46,16 @@ const widthFromAttrs = a => { if (!a) return null; for (const [k, v] of Object.e
 // 開放街圖：基地範圍外擴 40 m 內有名稱的道路
 export async function osmWays(bbox, fetchFn = fetch) {
   const [w, s, e, n] = bbox;
-  const q = `[out:json][timeout:20];way["highway"](${s},${w},${n},${e});out tags geom;`;
+  const b = `(${s},${w},${n},${e})`;
+  const q = `[out:json][timeout:20];(way["highway"]${b};way["railway"]${b};way["waterway"]${b};);out tags geom;`;
   const r = await fetchFn("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
   if (!r.ok) throw new Error("開放街圖 HTTP " + r.status);
   const j = await r.json();
-  return (j.elements || []).filter(x => x.geometry).map(x => ({ name: (x.tags || {}).name || "", width: parseFloat((x.tags || {}).width) || null, highway: (x.tags || {}).highway, pts: x.geometry.map(g => [g.lon, g.lat]) }));
+  return (j.elements || []).filter(x => x.geometry).map(x => {
+    const t = x.tags || {};
+    const type = t.highway ? "road" : t.railway ? "rail" : t.waterway ? "water" : "other";
+    return { type, name: t.name || "", width: parseFloat(t.width) || null, highway: t.highway, pts: x.geometry.map(g => [g.lon, g.lat]) };
+  });
 }
 
 // 射線從 p 沿 dir 前進，第一次進入任何一個多邊形的距離（量分區之間的道路空隙）
@@ -69,7 +74,9 @@ export async function detectRoads(lots, deps) {
   const lat0 = pts.reduce((s, p) => s + p[1], 0) / pts.length, lon0 = pts.reduce((s, p) => s + p[0], 0) / pts.length;
   const P = projector(lat0, lon0);
   const polys = all.map(l => l.rings.map(r => r.map(P.to)));
-  const ways = (deps.ways || []).map(w => ({ ...w, xy: w.pts.map(P.to) }));
+  const ways = (deps.ways || []).map(w => ({ type: "road", ...w, xy: w.pts.map(P.to) }));
+  const nearestWay = (pt, type) => { let best = null, bd = Infinity; for (const w of ways) if (w.type === type) { const d = distToRings(pt, [w.xy]); if (d < bd) { bd = d; best = w; } } return best ? { w: best, d: bd } : null; };
+  const skipped = [];
   const zonesXY = deps.zones && deps.zones.length ? deps.zones.map(q => ({ ...q, xy: q.rings.map(r => r.map(P.to)) })) : null;
   const edges = [];
   polys.forEach((rings, li) => {
@@ -94,8 +101,15 @@ export async function detectRoads(lots, deps) {
       const hit = zonesXY.find(q => inPoly(e.probe, q.xy));
       if (!hit) {
         const gap = entryDistance(e.m, e.nrm, zonesXY.filter(q => !inPoly([e.m[0] - e.nrm[0] * 0.5, e.m[1] - e.nrm[1] * 0.5], q.xy)).map(q => q.xy));
-        if (gap < 119) { kind = "計畫道路"; src = "分區之間的道路空隙"; width = gap; }
         z = { zone: "" };
+        if (gap < 119) {
+          // 空隙不一定是道路（鐵路、水溝、未登錄的空地）：空隙中線附近要有開放街圖的道路才算
+          const c = [e.m[0] + e.nrm[0] * gap / 2, e.m[1] + e.nrm[1] * gap / 2], tol = gap / 2 + 4;
+          const rd = nearestWay(c, "road"), rl = nearestWay(c, "rail"), wt = nearestWay(c, "water");
+          if (rd && rd.d <= tol) { kind = "計畫道路"; src = "分區之間的道路空隙"; width = gap; e.wayHint = rd.w; }
+          else if (!deps.ways) { kind = "計畫道路"; src = "分區之間的空隙（無開放街圖可佐證）"; width = gap; }
+          else skipped.push({ lot: e.lot, len: e.len, width: gap, why: rl && rl.d <= tol ? "鐵路" : wt && wt.d <= tol ? "水路" : "沒有道路" });
+        }
       } else if (isRoadZone(hit.zone) || !hit.zone) {
         kind = "計畫道路"; src = hit.zone ? "都市計畫道路用地" : "都市計畫圖未命名範圍";
         width = widthFromAttrs(hit.attrs) || exitDistance(e.m, e.nrm, hit.xy);
@@ -116,8 +130,8 @@ export async function detectRoads(lots, deps) {
     }
     // 路名：離外側點 20 m 內最近的開放街圖道路
     let way = null, wd = Infinity;
-    for (const w of ways) { const d = distToRings(e.probe, [w.xy]); if (d < wd) { wd = d; way = w; } }
-    const near = way && wd <= 20 ? way : null;
+    for (const w of ways) if (w.type === "road") { const d = distToRings(e.probe, [w.xy]); if (d < wd) { wd = d; way = w; } }
+    const near = e.wayHint || (way && wd <= 20 ? way : null);
     if (!kind && near && (!z || !z.zone) && wd <= 12) { kind = "道路"; src = "開放街圖"; width = near.width; }   // 查不到分區、地籍時，以開放街圖判斷
     if (!kind) continue;
     found.push({ ...e, kind, src, width: width && width < 119 ? width : null, name: near ? near.name : "" });
@@ -135,8 +149,12 @@ export async function detectRoads(lots, deps) {
     const ws = r.widths.sort((a, b) => a.w - b.w);
     let w = null;   // 以邊長加權的中位數
     if (ws.length) { const tot = ws.reduce((s, x) => s + x.len, 0); let acc = 0; for (const x of ws) { acc += x.len; if (acc >= tot / 2) { w = x.w; break; } } }
-    return { name: r.name || `（未命名${r.kind}）`, width: snapWidth(w) ?? "", raw: w, kind: r.kind, src: r.src, frontage: Math.round(r.len * 10) / 10, lots: [...r.lots] };
+    return { name: r.name || "（未命名道路）", width: snapWidth(w) ?? "", raw: w, kind: r.kind, src: r.src, frontage: Math.round(r.len * 10) / 10, lots: [...r.lots] };
   }).sort((a, b) => (+b.width || 0) - (+a.width || 0) || b.frontage - a.frontage);
   out.forEach((r, i) => r.role = i === 0 ? "面前道路" : "側面道路");
-  return { ok: true, roads: out, edges: edges.length, roadEdges: found.length, zoneCount: zonesXY ? zonesXY.length : 0 };
+  // 沒列入的空隙（合併同原因、同地號）
+  const sk = [];
+  for (const x of skipped) { let k = sk.find(y => y.why === x.why && y.lot === x.lot); if (!k) sk.push(k = { why: x.why, lot: x.lot, len: 0, widths: [] }); k.len += x.len; k.widths.push(x.width); }
+  return { ok: true, roads: out, edges: edges.length, roadEdges: found.length, zoneCount: zonesXY ? zonesXY.length : 0,
+    skipped: sk.map(k => ({ why: k.why, lot: k.lot, len: Math.round(k.len * 10) / 10, width: Math.round(Math.max(...k.widths) * 10) / 10 })) };
 }

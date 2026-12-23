@@ -424,7 +424,8 @@ async function runRoads() {
   if (!res.ok) { C.roadMsg = "自動判斷臨路失敗：" + res.why; C.roadOk = false; touch(true); return; }
   if (!res.roads.length) { C.roadMsg = `基地外圍 ${res.edges} 個邊都沒有找到道路（可能是袋地，或縣市圖資沒有道路資料）。請手動填寫。（附近分區 ${zones ? zones.length : "讀取失敗"} 筆）${osmErr ? "（開放街圖讀取失敗：" + osmErr + "）" : ""}`; C.roadOk = false; touch(true); return; }
   C.roads = res.roads.map(r => ({ name: r.name, width: r.width, role: r.role, auto: true, note: `${r.kind}・${r.src}${r.raw ? `，量測約 ${r.raw.toFixed(1)} m` : "，路寬量不到，請填寫"}，臨接長度約 ${r.frontage} m（${r.lots.join("、")} 地號）` }));
-  C.roadMsg = `找到 ${res.roads.length} 條臨接道路，已填入，請核對路名與路寬。（附近分區 ${zones ? zones.length : "讀取失敗"} 筆）${osmErr ? "（開放街圖讀取失敗，路名可能空白：" + osmErr + "）" : ""}`; C.roadOk = !osmErr;
+  const skipTxt = (res.skipped || []).length ? `另有 ${res.skipped.length} 處分區空隙判斷不是道路，未列入：${res.skipped.map(k => `${k.lot} 地號旁${k.why === "沒有道路" ? "（開放街圖沒有道路）" : k.why}，寬約 ${k.width} m、長約 ${k.len} m`).join("；")}。如果其實是道路，請按「＋道路」自行加上。` : "";
+  C.roadMsg = `找到 ${res.roads.length} 條臨接道路，已填入，請核對路名與路寬。${skipTxt}（附近分區 ${zones ? zones.length : "讀取失敗"} 筆）${osmErr ? "（開放街圖讀取失敗，路名可能空白：" + osmErr + "）" : ""}`; C.roadOk = !osmErr;
   store.save(C); touch(true);
 }
 

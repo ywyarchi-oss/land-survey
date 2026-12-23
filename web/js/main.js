@@ -9,11 +9,20 @@ import { ENV_REFS } from "./data/regional.js";
 import { findParcel, findZone, zonesOfParcel, MANUAL_LINKS } from "./lookup.js";
 import { XITUN } from "./sample.js";
 import { judge, applyAuto } from "./geo.js";
+import { pdfLines, parseTranscript, transcriptSummary } from "./transcript.js";
+
+// PDF 讀取（pdf.js，放在 vendor/pdfjs，第一次用到才載入）
+const PDFJS = new URL("vendor/pdfjs/", document.baseURI).href;
+let pdfjsLib = null;
+async function pdfjs() {
+  if (!pdfjsLib) { pdfjsLib = await import(PDFJS + "pdf.min.mjs"); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs"; }
+  return pdfjsLib;
+}
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const COUNTIES = ["臺中市", "彰化縣", "雲林縣"];
-const NONURBAN_USES = { "甲種建築用地": [60, 240], "乙種建築用地": [60, 240], "丙種建築用地": [40, 120], "丁種建築用地": [70, 300] };
+import { URBAN_ZONE_GROUPS, urbanDefault, NONURBAN_DISTRICTS, NONURBAN_USES } from "./data/zones.js";
 
 let C = null;          // 目前案件
 let F = null;          // 目前報告
@@ -59,6 +68,20 @@ const inp = (p, attrs = "") => `<input data-p="${p}" value="${esc(getP(C, p))}" 
 const num = (p, attrs = "") => inp(p, `inputmode="decimal" ${attrs}`);
 const sel = (p, opts, attrs = "") => `<select data-p="${p}" ${attrs}>${opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(getP(C, p) ?? "") === String(v) ? "selected" : ""}>${esc(t)}</option>`; }).join("")}</select>`;
 
+// 分區選單：本計畫區範本的分區（帶入範本建蔽、容積）＋全部分區類別（帶入參考值）＋自行輸入
+function zoneSelect(l, i, zones, plan) {
+  if (l.zoneCustom) return `${inp(`lots.${i}.zone`, 'placeholder="輸入分區名稱" class="w9"')} <button data-act="zoneList" data-i="${i}" class="small">改用選單</button>`;
+  const opt = (z, label) => `<option value="${esc(z)}" ${z === l.zone ? "selected" : ""}>${esc(label || z)}</option>`;
+  const all = new Set(zones);
+  const groups = URBAN_ZONE_GROUPS.map(([g, list]) => `<optgroup label="${esc(g)}${zones.length ? "（建蔽、容積為參考值）" : ""}">${list.filter(z => !all.has(z)).map(z => opt(z)).join("")}</optgroup>`).join("");
+  const known = zones.includes(l.zone) || URBAN_ZONE_GROUPS.some(([, list]) => list.includes(l.zone));
+  return `<select data-p="lots.${i}.zone" data-zone="${i}"><option value="">（選擇）</option>
+    ${zones.length ? `<optgroup label="本計畫區範本">${zones.map(z => opt(z, `${z}（${plan.zones[z].join("／")}）`)).join("")}</optgroup>` : ""}
+    ${groups}
+    ${l.zone && !known ? `<optgroup label="目前的值">${opt(l.zone)}</optgroup>` : ""}
+    <option value="__custom">其他（自行輸入）…</option></select>`;
+}
+
 function lotHtml(l, i) {
   const plans = plansOf(C.county);
   const plan = findPlan(C.county, l.plan);
@@ -75,13 +98,15 @@ function lotHtml(l, i) {
       <label>${sel(`lots.${i}.urban`, [["true", "都市土地"], ["false", "非都市土地"]], 'data-bool="1"')}</label>
       ${urban ? `
         <label class="grow">計畫區 <select data-p="lots.${i}.plan" data-rerender="1"><option value="">（選擇都市計畫區）</option>${plans.map(p => `<option ${p.name === (plan || {}).name ? "selected" : ""} value="${esc(p.name)}">${esc(p.name)}${p.auto ? "（自動擷取）" : ""}</option>`).join("")}</select></label>
-        <label>分區 ${zones.length ? `<select data-p="lots.${i}.zone" data-zone="${i}"><option value="">（選擇）</option>${zones.map(z => `<option ${z === l.zone ? "selected" : ""}>${esc(z)}</option>`).join("")}${l.zone && !zones.includes(l.zone) ? `<option selected>${esc(l.zone)}</option>` : ""}</select>` : inp(`lots.${i}.zone`, 'placeholder="例：第二種住宅區"')}</label>`
+        <label>分區 ${zoneSelect(l, i, zones, plan)}</label>`
       : `
-        <label>使用分區 ${inp(`lots.${i}.district`, 'placeholder="例：特定農業區" class="w8"')}</label>
-        <label>使用地類別 <select data-p="lots.${i}.landUse" data-landuse="${i}"><option value="">（選擇）</option>${[...Object.keys(NONURBAN_USES), "農牧用地", "交通用地", "水利用地", "其他"].map(z => `<option ${z === l.landUse ? "selected" : ""}>${z}</option>`).join("")}</select></label>`}
+        <label>使用分區 <select data-p="lots.${i}.district"><option value="">（選擇）</option>${[...NONURBAN_DISTRICTS, ...(l.district && !NONURBAN_DISTRICTS.includes(l.district) ? [l.district] : [])].map(z => `<option ${z === l.district ? "selected" : ""}>${esc(z)}</option>`).join("")}</select></label>
+        <label>使用地類別 <select data-p="lots.${i}.landUse" data-landuse="${i}"><option value="">（選擇）</option>${[...Object.keys(NONURBAN_USES), ...(l.landUse && !(l.landUse in NONURBAN_USES) ? [l.landUse] : [])].map(z => `<option ${z === l.landUse ? "selected" : ""}>${esc(z)}</option>`).join("")}</select></label>`}
       <label>建蔽率 ${num(`lots.${i}.bc`, 'class="w4"')}%</label>
       <label>容積率 ${num(`lots.${i}.far`, 'class="w4"')}%</label>
     </div>
+    ${l.transcript ? `<div class="msg tr">謄本：${esc(transcriptSummary(l.transcript))}</div>` : ""}
+    ${l.transcript && l.transcript.rights.length ? `<div class="msg warn">⚠ 此地號有他項權利：${esc(l.transcript.rights.map(r => [r.type, r.holder, r.amount].filter(Boolean).join(" ")).join("；"))}</div>` : ""}
     ${l.lookupMsg ? `<div class="msg ${l.lookupOk ? "ok" : "warn"}">${esc(l.lookupMsg)}</div>` : ""}
     ${plan && plan.auto ? `<div class="msg warn">此計畫區範本為自動擷取，建蔽率、容積率、退縮請核對土管原文（${esc(plan.src || "")}）。</div>` : ""}
   </div>`;
@@ -135,6 +160,11 @@ function renderForm() {
       <div class="row"><label class="grow">案名 ${inp("title", 'placeholder="空白時自動產生：縣市區 地段 用途 設立法令調查"')}</label></div>
     </section>
     <section class="card"><h2>土地</h2>
+      <div class="row">
+        <label class="btn primary-outline">匯入土地登記謄本（PDF）<input type="file" id="fileTr" accept=".pdf,application/pdf" multiple hidden></label>
+        <span class="hint">可一次選多個檔案；一份謄本含多筆地號時會全部帶入。謄本只在這台電腦的瀏覽器裡讀取，不會上傳。</span>
+      </div>
+      ${C.trMsg ? `<div class="msg ${C.trOk ? "ok" : "warn"}">${esc(C.trMsg)}</div>` : ""}
       <div class="row">
         <label>縣市 ${sel("county", COUNTIES, 'data-rerender="1"')}</label>
         <label>鄉鎮市區 ${inp("town", 'placeholder="例：西屯區" class="w6"')}</label>
@@ -199,13 +229,17 @@ document.addEventListener("input", e => {
   if (t.dataset.bool) v = v === "true";
   setP(C, p, v);
   const em = p.match(/^env\.([a-z]+)\./); if (em && C.env[em[1]]) C.env[em[1]].manual = true;
-  if (t.dataset.zone != null) {   // 選分區 → 帶入建蔽、容積
-    const l = C.lots[+t.dataset.zone], plan = findPlan(C.county, l.plan), z = plan && plan.zones[v];
-    if (z) { l.bc = z[0]; l.far = z[1]; touch(true); return; }
+  if (t.dataset.zone != null) {   // 選分區 → 帶入建蔽、容積（範本優先，其次參考值）
+    const l = C.lots[+t.dataset.zone];
+    if (v === "__custom") { l.zone = ""; l.zoneCustom = true; touch(true); return; }
+    const plan = findPlan(C.county, l.plan), z = plan && plan.zones[v];
+    const d = z || urbanDefault(v);
+    if (d) { l.bc = d[0] ?? ""; l.far = d[1] ?? ""; } else { l.bc = ""; l.far = ""; }
+    touch(true); return;
   }
   if (t.dataset.landuse != null) {
     const l = C.lots[+t.dataset.landuse], z = NONURBAN_USES[v];
-    if (z) { l.bc = z[0]; l.far = z[1]; } touch(true); return;
+    if (z) { l.bc = z[0]; l.far = z[1]; } else { l.bc = ""; l.far = ""; } touch(true); return;
   }
   if (/^lots\.\d+\.plan$/.test(p)) { const l = getP(C, p.replace(/\.plan$/, "")); l.zone = ""; l.bc = ""; l.far = ""; }
   touch(!!t.dataset.rerender || t.tagName === "SELECT" && /urban|env\./.test(p));
@@ -234,6 +268,7 @@ document.addEventListener("click", async e => {
   if (act === "delUse") { C.uses.splice(i, 1); touch(true); return; }
   if (act === "addFault") { C.env.fault = C.env.fault || {}; C.env.fault.faults = [...(C.env.fault.faults || [{}, {}]), {}]; touch(true); return; }
   if (act === "lookup") { await lookup(i); return; }
+  if (act === "zoneList") { C.lots[i].zoneCustom = false; touch(true); return; }
   if (act === "autoEnv") {
     const m = ($("#coordIn").value || "").match(/(-?\d+(?:\.\d+)?)\s*[,，\s]\s*(-?\d+(?:\.\d+)?)/);
     if (!m) { C.geoMsg = "請輸入座標，例如 24.1800, 120.6270"; C.geoOk = false; touch(true); return; }
@@ -247,6 +282,7 @@ document.addEventListener("click", async e => {
 
 document.addEventListener("change", e => {
   if (e.target.id === "caseSel") open(e.target.value);
+  if (e.target.id === "fileTr") { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importTranscripts(fs); return; }
   if (e.target.id === "fileImp") {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => { try { const n = store.importAll(JSON.parse(t)); alert(`已匯入 ${n} 個案件`); open(null); } catch (err) { alert("檔案格式不正確：" + err.message); } });
@@ -307,7 +343,7 @@ async function runGeo() {
 }
 
 // 地號查詢
-async function lookup(i) {
+async function lookup(i, opt = {}) {
   const l = C.lots[i];
   if (!C.section || !l.landno) { l.lookupMsg = "請先填寫地段與地號"; l.lookupOk = false; touch(true); return; }
   l.lookupMsg = "查詢中…"; renderForm();
@@ -315,7 +351,8 @@ async function lookup(i) {
   const r = await findParcel({ county: C.county, town: C.town, section: C.section, landno: l.landno }, proxy);
   if (!r.ok) { l.lookupMsg = `${r.why}。請手動填寫面積與分區。`; l.lookupOk = false; touch(true); return; }
   const msg = [];
-  if (r.regArea) { l.area = r.regArea; msg.push(`面積 ${r.regArea} m²`); }
+  if (l.transcript && l.transcript.area != null) msg.push(`面積依謄本 ${l.transcript.area} m²`);
+  else if (r.regArea) { l.area = r.regArea; msg.push(`面積 ${r.regArea} m²`); }
   if (r.center) {
     l.center = { lon: r.center[0], lat: r.center[1] };
     if (i === 0 || !C.coord) C.coord = { lat: +r.center[1].toFixed(6), lon: +r.center[0].toFixed(6) };
@@ -335,13 +372,65 @@ async function lookup(i) {
       if (zs && zs.length > 1) msg.push(`⚠ 此地號跨越 ${zs.length} 個分區：${zs.join("、")}，請確認`);
     } else if (z.ok && !z.urban) {
       l.urban = false;
-      if (r.nonurban) { l.district = r.nonurban.district; l.landUse = r.nonurban.landUse; const d = NONURBAN_USES[l.landUse]; if (d) { l.bc = d[0]; l.far = d[1]; } msg.push(`非都市土地 ${l.district}・${l.landUse}`); }
+      if (l.transcript && (l.transcript.district || l.transcript.landUse)) msg.push(`非都市土地 ${l.district}・${l.landUse}（依謄本）`);
+      else if (r.nonurban) { l.district = r.nonurban.district; l.landUse = r.nonurban.landUse; const d = NONURBAN_USES[l.landUse]; if (d) { l.bc = d[0]; l.far = d[1]; } msg.push(`非都市土地 ${l.district}・${l.landUse}`); }
       else msg.push("不在都市計畫分區圖內，可能是非都市土地");
     } else msg.push(`分區查詢失敗：${z.why}`);
   }
   l.lookupMsg = `自動查得，待確認：${msg.join("；")}`; l.lookupOk = true;
   touch(true);
+  if (C.coord && !opt.skipGeo) await runGeo();
+}
+
+// 匯入土地登記謄本
+async function importTranscripts(files) {
+  C.trMsg = "讀取謄本中…"; C.trOk = true; renderForm();
+  const found = [], bad = [];
+  try {
+    const lib = await pdfjs();
+    for (const f of files) {
+      try {
+        const pages = await pdfLines(lib, new Uint8Array(await f.arrayBuffer()), { cMapUrl: PDFJS + "cmaps/", standardFontDataUrl: PDFJS + "standard_fonts/" });
+        const lots = parseTranscript(pages);
+        if (!lots.length) bad.push(`${f.name}（讀不到謄本內容，可能是掃描檔或不是土地登記謄本）`);
+        found.push(...lots);
+      } catch (e) { bad.push(`${f.name}（${e.message}）`); }
+    }
+  } catch (e) { C.trMsg = "無法載入 PDF 讀取工具：" + e.message; C.trOk = false; touch(true); return; }
+  if (!found.length) { C.trMsg = "沒有讀到任何地號。" + (bad.length ? bad.join("；") : ""); C.trOk = false; touch(true); return; }
+  // 縣市、鄉鎮市區、地段：案件還沒填時用謄本的
+  const first = found[0];
+  const hasLots = C.lots.some(l => l.landno);
+  if (!hasLots || !C.section) { if (first.county && COUNTIES.includes(first.county)) C.county = first.county; C.town = first.town; C.section = first.section; }
+  const skipped = [], added = [], updated = [];
+  C.lots = C.lots.filter(l => l.landno);   // 移除空白列
+  for (const x of found) {
+    if (x.section !== C.section) { skipped.push(`${x.section}${x.landno}`); continue; }
+    let l = C.lots.find(y => String(y.landno).replace(/\s/g, "") === x.landno);
+    if (l) updated.push(x.landno); else { l = { landno: x.landno, urban: true, plan: "", zone: "", bc: "", far: "" }; C.lots.push(l); added.push(x.landno); }
+    l.transcript = x;
+    if (x.area != null) l.area = x.area;
+    if (x.district || x.landUse) {   // 謄本有使用分區＝非都市土地
+      l.urban = false; l.district = x.district; l.landUse = x.landUse;
+      const d = NONURBAN_USES[x.landUse]; if (d) { l.bc = d[0]; l.far = d[1]; }
+    }
+  }
+  if (!C.lots.length) C.lots.push({ landno: "", area: "", urban: true, plan: "", zone: "", bc: "", far: "" });
+  const msg = [`已讀入 ${found.length} 筆地號（${first.county}${first.town}${first.section}）`];
+  if (added.length) msg.push(`新增 ${added.join("、")}`);
+  if (updated.length) msg.push(`更新 ${updated.join("、")}`);
+  if (skipped.length) msg.push(`⚠ 地段與本案不同，未帶入：${skipped.join("、")}`);
+  if (bad.length) msg.push(`⚠ ${bad.join("；")}`);
+  const rights = found.filter(x => x.rights.length).length;
+  if (rights) msg.push(`⚠ ${rights} 筆有他項權利（抵押權等），請看各地號說明`);
+  C.trMsg = msg.join("；") + "。接著自動查詢分區與環境…"; C.trOk = !skipped.length && !bad.length;
+  store.save(C); touch(true);
+  // 依序查分區（第一筆取座標後做一次環境判斷）
+  const idx = C.lots.map((l, i) => l.transcript && (added.includes(l.landno) || updated.includes(l.landno)) ? i : -1).filter(i => i >= 0);
+  for (const i of idx) await lookup(i, { skipGeo: true });
   if (C.coord) await runGeo();
+  C.trMsg = C.trMsg.replace("。接著自動查詢分區與環境…", "。分區與環境已自動查詢，請核對。");
+  store.save(C); touch(true);
 }
 
 // 啟動

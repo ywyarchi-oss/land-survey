@@ -33,7 +33,11 @@ const getP = (o, p) => p.split(".").reduce((a, k) => a == null ? a : a[k], o);
 function setP(o, p, v) { const ks = p.split("."); let a = o; for (let i = 0; i < ks.length - 1; i++) { if (a[ks[i]] == null) a[ks[i]] = /^\d+$/.test(ks[i + 1]) ? [] : {}; a = a[ks[i]]; } a[ks.at(-1)] = v; }
 
 // ── 開啟／儲存
+let VIEW = "case";      // "case"＝案件編輯；"list"＝案件列表
+let LQ = { q: "", sort: "updated", dir: -1 };   // 列表搜尋與排序
 function open(id) {
+  if (id === "list") { showList(); return; }
+  VIEW = "case"; document.body.classList.remove("listmode");
   C = id ? store.get(id) : null;
   if (!C) { const l = store.list(); C = l.length ? store.get(l[0].id) : null; }
   if (!C) { C = JSON.parse(JSON.stringify(XITUN)); store.save(C); }   // 第一次開啟：先放範例案例
@@ -55,14 +59,15 @@ function renderTop() {
   const list = store.list();
   $("#top").innerHTML = `
     <div class="brand">土地法規調查</div>
-    <select id="caseSel" title="切換案件">${list.map(x => `<option value="${x.id}" ${x.id === C.id ? "selected" : ""}>${esc([x.caseNo, x.name].filter(Boolean).join("　") || "（未命名）")}</option>`).join("")}</select>
+    <button id="btnList" class="${VIEW === "list" ? "on" : ""}">案件列表（${list.length}）</button>
+    ${VIEW === "case" && C ? `<select id="caseSel" title="切換案件">${list.map(x => `<option value="${x.id}" ${x.id === C.id ? "selected" : ""}>${esc([x.caseNo, x.name].filter(Boolean).join("　") || "（未命名）")}</option>`).join("")}</select>` : ""}
     <button id="btnNew">新增案件</button>
     <button id="btnSample" title="載入範本案例：台中市西屯區福順段 191、192">載入範例</button>
     <span class="sp"></span>
     <button id="btnExport">匯出備份</button>
     <label class="btn">匯入<input type="file" id="fileImp" accept=".json" hidden></label>
-    <button id="btnDel" class="danger">刪除</button>
-    <button id="btnPrint" class="primary">產出 PDF</button>`;
+    ${VIEW === "case" ? `<button id="btnDel" class="danger">刪除</button>
+    <button id="btnPrint" class="primary">產出 PDF</button>` : ""}`;
 }
 
 // ── 表單
@@ -230,6 +235,56 @@ function fitPreview() {
 
 function renderAll() { renderTop(); renderForm(); renderPreview(); }
 
+// ── 案件列表
+function caseRow(x) {
+  const c = store.get(x.id);
+  if (!c) return null;
+  let F = null; try { F = compute(c); } catch { }
+  const lots = (c.lots || []).filter(l => l.landno);
+  const uses = (c.uses || []).filter(u => u.label || u.purpose || u.group).map(u => u.label || u.purpose || u.group).join("、");
+  const area = lots.reduce((s, l) => s + (+l.area || 0), 0);
+  return {
+    id: c.id, caseNo: c.caseNo || "", client: c.client || "", date: c.date || "",
+    place: [String(c.county || "").replace("臺中市", "台中市"), c.town].filter(Boolean).join(""),
+    land: `${c.section || ""} ${lots.map(l => l.landno).join("、")}`.trim(),
+    lotCount: lots.length, area, uses, result: F && area > 0 && uses ? F.result : "", updated: c.updated || "",
+    text: [c.caseNo, c.title, c.client, c.county, c.town, c.section, lots.map(l => l.landno).join(" "), uses, c.author].join(" ")
+  };
+}
+function showList() {
+  VIEW = "list"; document.body.classList.add("listmode");
+  if (location.hash !== "#list") history.replaceState(null, "", "#list");
+  renderTop(); renderList();
+}
+function renderList() {
+  const rows = store.list().map(caseRow).filter(Boolean);
+  const q = LQ.q.trim();
+  const shown = rows.filter(r => !q || q.split(/\s+/).every(w => r.text.includes(w)));
+  const key = { updated: r => r.updated, caseNo: r => r.caseNo, place: r => r.place + r.land, client: r => r.client, area: r => r.area, result: r => r.result, date: r => r.date }[LQ.sort] || (r => r.updated);
+  shown.sort((a, b) => { const x = key(a), y = key(b); return (x > y ? 1 : x < y ? -1 : 0) * LQ.dir; });
+  const th = (k, t, cls = "") => `<th class="${cls}"><button class="sortb" data-sort="${k}">${t}${LQ.sort === k ? (LQ.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`;
+  const fmtDate = s => s ? new Date(s).toLocaleString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+  $("#form").innerHTML = `
+    <section class="card listcard">
+      <div class="row"><h2 style="margin:0">案件列表</h2><span class="hint">共 ${rows.length} 件${q ? `，符合搜尋 ${shown.length} 件` : ""}；案件存在這台電腦的瀏覽器裡</span>
+        <span class="sp"></span><label class="grow" style="max-width:420px">搜尋 <input id="listQ" value="${esc(LQ.q)}" placeholder="案號、地段、地號、依賴主、用途…"></label></div>
+      <div class="tablewrap"><table class="clist">
+        <thead><tr>${th("caseNo", "案號")}${th("place", "基地")}<th>用途</th>${th("client", "依賴主")}${th("area", "面積", "r")}${th("result", "評估")}${th("date", "日期")}${th("updated", "最後修改")}<th></th></tr></thead>
+        <tbody>${shown.map(r => `<tr data-open="${esc(r.id)}">
+          <td class="nw">${esc(r.caseNo) || '<span class="mut">—</span>'}</td>
+          <td><b>${esc(r.place)}</b> ${esc(r.land) || '<span class="mut">（未填地號）</span>'}${r.lotCount > 1 ? ` <span class="mut">（${r.lotCount} 筆）</span>` : ""}</td>
+          <td>${esc(r.uses)}</td>
+          <td>${esc(r.client)}</td>
+          <td class="r nw">${r.area ? fmt(r.area) + " m²" : ""}</td>
+          <td>${r.result ? `<span class="res ${r.result === "OK" ? "ok" : "ng"}">${r.result}</span>` : '<span class="mut">未完成</span>'}</td>
+          <td class="nw">${esc(r.date)}</td>
+          <td class="nw mut">${fmtDate(r.updated)}</td>
+          <td class="nw"><button class="small" data-copy="${esc(r.id)}" title="複製成新案件">複製</button> <button class="small danger" data-del="${esc(r.id)}">刪除</button></td>
+        </tr>`).join("") || `<tr><td colspan="9" class="mut c">${q ? "沒有符合的案件" : "還沒有案件，按「新增案件」開始"}</td></tr>`}</tbody>
+      </table></div>
+    </section>`;
+}
+
 // ── 事件
 document.addEventListener("input", e => {
   const t = e.target, p = t.dataset.p;
@@ -259,7 +314,11 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button, [data-k]");
   if (!b) return;
   const act = b.dataset.act, i = +b.dataset.i;
-  if (b.id === "btnNew") { C = newCase(); store.save(C); location.hash = C.id; renderAll(); return; }
+  if (b.id === "btnList") { showList(); return; }
+  if (b.dataset.sort) { LQ.dir = LQ.sort === b.dataset.sort ? -LQ.dir : (b.dataset.sort === "updated" || b.dataset.sort === "area" ? -1 : 1); LQ.sort = b.dataset.sort; renderList(); return; }
+  if (b.dataset.del) { const id = b.dataset.del, x = store.get(id); if (confirm(`刪除「${x && (x.caseNo || x.title || x.section) || "這個案件"}」？（無法復原）`)) { store.remove(id); renderTop(); renderList(); } return; }
+  if (b.dataset.copy) { const x = store.get(b.dataset.copy); if (x) { const n = JSON.parse(JSON.stringify(x)); n.id = newCase().id; n.caseNo = (x.caseNo ? x.caseNo + "（複製）" : ""); store.save(n); renderTop(); renderList(); } return; }
+  if (b.id === "btnNew") { C = newCase(); store.save(C); open(C.id); return; }
   if (b.id === "btnSample") { const s = JSON.parse(JSON.stringify(XITUN)); s.id = "sample-" + Date.now().toString(36); store.save(s); open(s.id); return; }
   if (b.id === "btnPrint") {
     let framed = false; try { framed = window.self !== window.top; } catch { framed = true; }
@@ -305,6 +364,12 @@ document.addEventListener("change", e => {
   }
 });
 window.addEventListener("resize", fitPreview);
+document.addEventListener("click", e => {   // 列表：點一列開啟案件（按鈕除外）
+  if (VIEW !== "list" || e.target.closest("button")) return;
+  const tr = e.target.closest("tr[data-open]"); if (tr) open(tr.dataset.open);
+});
+document.addEventListener("input", e => { if (e.target.id === "listQ") { LQ.q = e.target.value; const pos = e.target.selectionStart; renderList(); const el = $("#listQ"); el.focus(); el.setSelectionRange(pos, pos); } });
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h === "list" ? VIEW !== "list" : (C && h !== C.id) || VIEW === "list") open(h || null); });
 window.addEventListener("pagehide", () => { if (C) store.save(C); });
 
 // 修改報告欄位

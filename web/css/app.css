@@ -66,3 +66,22 @@ dialog code { font-weight: 400; color: var(--mut); font-size: 12px; }
   .scaler { height: auto !important; overflow: visible; }
   #report { transform: none !important; width: auto !important; }
 }
+
+/* 案件列表 */
+body.listmode #preview { display: none; }
+body.listmode #app { grid-template-columns: minmax(0, 1fr); }
+.top button.on { background: #eef3ff; border-color: var(--acc); }
+.listcard .sp { flex: 1; }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table.clist { width: 100%; border-collapse: collapse; font-size: 14px; }
+.clist th, .clist td { padding: 8px 10px; border-bottom: 1px solid #e6e8ec; text-align: left; vertical-align: middle; }
+.clist th { background: #f6f7f9; position: sticky; top: 0; }
+.clist th.r, .clist td.r { text-align: right; }
+.clist td.c { text-align: center; padding: 24px; }
+.clist tbody tr { cursor: pointer; }
+.clist tbody tr:hover { background: #f3f7ff; }
+.clist .nw { white-space: nowrap; }
+.clist .mut, .mut { color: var(--mut); }
+.clist .res { font-weight: 700; padding: 1px 8px; border-radius: 4px; color: #fff; font-size: 12px; }
+.clist .res.ok { background: #4c9a2a; } .clist .res.ng { background: #c62828; }
+.sortb { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; cursor: pointer; color: inherit; }

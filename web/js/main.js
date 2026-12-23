@@ -6,7 +6,8 @@ import { plansOf, findPlan, planZone } from "./data/plans.js";
 import { USE_GROUPS } from "./data/uses.js";
 import { ENV_ITEMS, autoEnv, optText } from "./env.js";
 import { ENV_REFS } from "./data/regional.js";
-import { findParcel, findZone, zonesOfParcel, MANUAL_LINKS } from "./lookup.js";
+import { findParcel, findZone, zonesOfParcel, findParcelAt, MANUAL_LINKS } from "./lookup.js";
+import { detectRoads, osmWays } from "./roads.js";
 import { XITUN } from "./sample.js";
 import { judge, applyAuto } from "./geo.js";
 import { pdfLines, parseTranscript, transcriptSummary } from "./transcript.js";
@@ -177,13 +178,15 @@ function renderForm() {
       <p class="hint">分區不同的地號分開計算，再加總；分區相同的地號合併計算。查不到時請手動填寫，查詢網站：${MANUAL_LINKS.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(t)}</a>`).join("、")}</p>
     </section>
     <section class="card"><h2>道路</h2>
+      ${C.roadMsg ? `<div class="msg ${C.roadOk ? "ok" : "warn"}">${esc(C.roadMsg)}</div>` : ""}
       ${C.roads.map((r, i) => `<div class="row">
         ${sel(`roads.${i}.role`, ROAD_ROLES)}
         <label>路名 ${inp(`roads.${i}.name`, 'class="w8" placeholder="例：安和路"')}</label>
         <label>路寬 ${num(`roads.${i}.width`, 'class="w3"')} m</label>
         ${C.roads.length > 1 ? `<button data-act="delRoad" data-i="${i}" class="danger small">刪除</button>` : ""}
-      </div>`).join("")}
-      <div class="row"><button data-act="addRoad">＋道路</button><span class="hint">退縮、停車依「面前道路」的路寬判斷；有多條面前道路時取第一條。</span></div>
+      </div>${r.auto && r.note ? `<div class="msg tr">自動判斷，待確認：${esc(r.note)}</div>` : ""}`).join("")}
+      <div class="row"><button data-act="addRoad">＋道路</button><button data-act="detectRoads" class="primary">自動判斷臨路</button></div>
+      <p class="hint">自動判斷需要先完成地號查詢（取得地號範圍）。路寬是從都市計畫圖的道路用地或地籍的「道」地目量出來的，路名來自開放街圖；正式路寬以建築線指示圖為準。退縮、停車依「面前道路」的路寬判斷，有多條面前道路時取第一條。</p>
     </section>
     <section class="card"><h2>設計建築概要（想要的機能）</h2>
       ${C.uses.map(useHtml).join("")}
@@ -235,6 +238,7 @@ document.addEventListener("input", e => {
   if (t.dataset.bool) v = v === "true";
   setP(C, p, v);
   const em = p.match(/^env\.([a-z]+)\./); if (em && C.env[em[1]]) C.env[em[1]].manual = true;
+  const rm = p.match(/^roads\.(\d+)\.(name|width)$/); if (rm && C.roads[+rm[1]]) C.roads[+rm[1]].auto = false;
   if (t.dataset.zone != null) {   // 選分區 → 帶入建蔽、容積（範本優先，其次參考值）
     const l = C.lots[+t.dataset.zone];
     if (v === "__custom") { l.zone = ""; l.zoneCustom = true; touch(true); return; }
@@ -267,6 +271,10 @@ document.addEventListener("click", async e => {
   if (b.id === "btnExport") {
     const blob = new Blob([JSON.stringify(store.exportAll(), null, 1)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `土地法規調查備份_${new Date().toISOString().slice(0, 10)}.json`; a.click(); return;
+  }
+  if (act === "detectRoads") {
+    if (C.roads.some(r => r.name && !r.auto) && !confirm("目前的道路資料有手動填寫的內容，自動判斷會取代全部道路。要繼續嗎？")) return;
+    await runRoads(); return;
   }
   if (act === "addRoad") { C.roads.push({ name: "", width: "", role: "側面道路" }); touch(true); return; }
   if (act === "delRoad") { C.roads.splice(i, 1); touch(true); return; }
@@ -361,6 +369,7 @@ async function lookup(i, opt = {}) {
   const msg = [];
   if (l.transcript && l.transcript.area != null) msg.push(`面積依謄本 ${l.transcript.area} m²`);
   else if (r.regArea) { l.area = r.regArea; msg.push(`面積 ${r.regArea} m²`); }
+  if (r.rings && r.rings.length) l.rings = r.rings.map(ring => ring.map(([x, y]) => [+x.toFixed(7), +y.toFixed(7)]));
   if (r.center) {
     l.center = { lon: r.center[0], lat: r.center[1] };
     if (i === 0 || !C.coord) C.coord = { lat: +r.center[1].toFixed(6), lon: +r.center[0].toFixed(6) };
@@ -388,6 +397,32 @@ async function lookup(i, opt = {}) {
   l.lookupMsg = `自動查得，待確認：${msg.join("；")}`; l.lookupOk = true;
   touch(true);
   if (C.coord && !opt.skipGeo) await runGeo();
+  if (!opt.skipGeo && !C.roads.some(x => x.name || x.width)) await runRoads();
+}
+
+// 臨路自動判斷
+async function runRoads() {
+  const lots = C.lots.filter(l => l.rings && l.rings.length);
+  if (!lots.length) { C.roadMsg = "請先按地號旁的「查詢」取得地號範圍，再自動判斷臨路。"; C.roadOk = false; touch(true); return; }
+  C.roadMsg = "判斷臨路中…"; C.roadOk = true; renderForm();
+  const proxy = (store.settings() || {}).proxy || "";
+  const pts = lots.flatMap(l => l.rings[0]), pad = 0.0005;
+  const bbox = [Math.min(...pts.map(p => p[0])) - pad, Math.min(...pts.map(p => p[1])) - pad, Math.max(...pts.map(p => p[0])) + pad, Math.max(...pts.map(p => p[1])) + pad];
+  let ways = null, osmErr = "";
+  try { ways = await osmWays(bbox); } catch (e) { osmErr = e.message; }
+  let res;
+  try {
+    res = await detectRoads(lots, {
+      zoneAt: async (lon, lat) => { const z = await findZone(C.county, lon, lat, proxy, { geometry: true }); return z.ok ? z : null; },
+      parcelAt: (lon, lat) => findParcelAt(C.county, lon, lat, proxy),
+      ways
+    });
+  } catch (e) { res = { ok: false, why: e.message }; }
+  if (!res.ok) { C.roadMsg = "自動判斷臨路失敗：" + res.why; C.roadOk = false; touch(true); return; }
+  if (!res.roads.length) { C.roadMsg = `基地外圍 ${res.edges} 個邊都沒有找到道路（可能是袋地，或縣市圖資沒有道路資料）。請手動填寫。${osmErr ? "（開放街圖讀取失敗：" + osmErr + "）" : ""}`; C.roadOk = false; touch(true); return; }
+  C.roads = res.roads.map(r => ({ name: r.name, width: r.width, role: r.role, auto: true, note: `${r.kind}・${r.src}${r.raw ? `，量測約 ${r.raw.toFixed(1)} m` : "，路寬量不到，請填寫"}，臨接長度約 ${r.frontage} m（${r.lots.join("、")} 地號）` }));
+  C.roadMsg = `找到 ${res.roads.length} 條臨接道路，已填入，請核對路名與路寬。${osmErr ? "（開放街圖讀取失敗，路名可能空白：" + osmErr + "）" : ""}`; C.roadOk = !osmErr;
+  store.save(C); touch(true);
 }
 
 // 匯入土地登記謄本
@@ -437,7 +472,8 @@ async function importTranscripts(files) {
   const idx = C.lots.map((l, i) => l.transcript && (added.includes(l.landno) || updated.includes(l.landno)) ? i : -1).filter(i => i >= 0);
   for (const i of idx) await lookup(i, { skipGeo: true });
   if (C.coord) await runGeo();
-  C.trMsg = C.trMsg.replace("。接著自動查詢分區與環境…", "。分區與環境已自動查詢，請核對。");
+  if (!C.roads.some(x => x.name || x.width)) await runRoads();
+  C.trMsg = C.trMsg.replace("。接著自動查詢分區與環境…", "。分區、環境、臨路已自動查詢，請核對。");
   store.save(C); touch(true);
 }
 

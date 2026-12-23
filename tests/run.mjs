@@ -66,6 +66,24 @@ eq("人工修正取代系統值", compute(ovr).front.text, "人工修改");
   eq("舊資料 front／side 仍可用", [compute(old).location.text, compute(old).front.text], [compute(XITUN).location.text, compute(XITUN).front.text]);
 }
 
+// ── 臨路自動判斷（合成地形：兩筆地號並排，南側 12 m 計畫道路、東側 6 m 現有巷道在住宅區內）
+import { detectRoads, snapWidth } from "../web/js/roads.js";
+{
+  const la = 24.18, lo = 120.62, kx = 111320 * Math.cos(la * Math.PI / 180), ky = 110574;
+  const ll = ([x, y]) => [lo + x / kx, la + y / ky];
+  const rect = (x0, y0, x1, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map(ll)];
+  const inR = (pt, rings) => { const r = rings[0]; let ins = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) ins = !ins; } return ins; };
+  const road12 = rect(-100, -12, 200, 0), lane6 = rect(40, -12, 46, 100);
+  const res = await detectRoads([{ landno: "1", rings: rect(0, 0, 20, 30) }, { landno: "2", rings: rect(20, 0, 40, 30) }], {
+    zoneAt: async (x, y) => inR([x, y], road12) ? { zone: "道路用地", rings: road12, attrs: {} } : { zone: "第二種住宅區" },
+    parcelAt: async (x, y) => inR([x, y], lane6) ? { attrs: { AA08: "道" }, rings: lane6 } : { attrs: { AA08: "建" } },
+    ways: [{ name: "甲路", pts: [ll([-100, -6]), ll([200, -6])] }, { name: "乙巷", pts: [ll([43, -12]), ll([43, 100])] }]
+  });
+  eq("臨路：找到兩條路，最寬為面前道路", res.roads.map(r => [r.name, r.width, r.role]), [["甲路", 12, "面前道路"], ["乙巷", 6, "側面道路"]]);
+  eq("臨路：本案地號之間的共用邊不算", res.roadEdges, 3);
+  eq("路寬對到常見寬度", [snapWidth(11.7), snapWidth(9.1), snapWidth(15.3)], [12, 9.1, 15]);
+}
+
 // ── 用途判斷
 eq("住宅區工廠不允許", judgeUse({ group: "C-2", totalFloor: 100 }, { urban: true, zone: "第二種住宅區" }).s, "ng");
 eq("商業區店鋪允許", judgeUse({ group: "G-3", totalFloor: 3000 }, { urban: true, zone: "第二種商業區" }).s, "ok");

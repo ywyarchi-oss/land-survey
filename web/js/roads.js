@@ -1,0 +1,120 @@
+// 臨路自動判斷：依地號邊界找出每一邊外側是不是道路，量路寬、找路名
+// 1. 基地外圍的每一邊（扣掉本案地號之間共用的邊），在邊的中點往外 3 m 取一個點
+// 2. 都市土地：查該點的都市計畫分區；是「道路用地」就從邊往外量到道路範圍的另一側＝計畫路寬
+//    非都市或沒有分區：查該點的地籍，地目是「道」就量地籍寬度＝現有道路寬度（參考）
+// 3. 路名：開放街圖（OpenStreetMap）離邊最近的道路名稱
+// 4. 同一條路的邊合併；最寬的設為面前道路，其他為側面道路
+// 結果都標示「自動判斷，待確認」。正式路寬以建築線指示圖為準。
+
+export const STD_WIDTHS = [2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 15, 18, 20, 22, 25, 30, 35, 40, 50, 60, 70, 80];
+
+// ── 平面座標（以基地為中心，單位公尺）
+function projector(lat0, lon0) {
+  const ky = 110574, kx = 111320 * Math.cos(lat0 * Math.PI / 180);
+  return { to: ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky], back: ([x, y]) => [lon0 + x / kx, lat0 + y / ky] };
+}
+function inRing(pt, ring) { let ins = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) ins = !ins; } return ins; }
+const inPoly = (pt, rings) => rings && rings.length && inRing(pt, rings[0]) && !rings.slice(1).some(h => inRing(pt, h));
+const inAny = (pt, polys) => polys.some(r => inPoly(pt, r));
+function segDist(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1e-9; const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
+function distToRings(p, rings) { let d = Infinity; for (const r of rings) for (let i = 1; i < r.length; i++) d = Math.min(d, segDist(p, r[i - 1], r[i])); return d; }
+
+// 射線從 p 沿 dir 前進，離開多邊形 rings 的距離
+export function exitDistance(p, dir, rings, max = 120) {
+  let best = max;
+  for (const r of rings) for (let i = 1; i < r.length; i++) {
+    const a = r[i - 1], b = r[i], ex = b[0] - a[0], ey = b[1] - a[1];
+    const den = dir[0] * ey - dir[1] * ex;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den;
+    const u = ((a[0] - p[0]) * dir[1] - (a[1] - p[1]) * dir[0]) / den;
+    if (t > 0.3 && u >= 0 && u <= 1) best = Math.min(best, t);
+  }
+  return best;
+}
+// 量測值對到常見路寬（差 0.6 m 以內）；否則取到 0.1 m
+export function snapWidth(w) {
+  if (!isFinite(w) || w <= 0) return null;
+  const s = STD_WIDTHS.reduce((a, b) => Math.abs(b - w) < Math.abs(a - w) ? b : a);
+  return Math.abs(s - w) <= 0.6 ? s : Math.round(w * 10) / 10;
+}
+
+const isRoadZone = z => /道路|人行步道|園道|廣場兼道路|道路用地/.test(String(z || "")) && !/停車場/.test(String(z || ""));
+const isRoadParcel = a => a && Object.entries(a).some(([k, v]) => /地目|AA08|LANDCLASS|USE/i.test(k) && /^道$|道路/.test(String(v || "").trim()));
+const widthFromAttrs = a => { if (!a) return null; for (const [k, v] of Object.entries(a)) { const m = String(v || "").match(/(\d+(?:\.\d+)?)\s*(?:M|m|公尺|米)\b/); if ((/寬|WIDTH/i.test(k) && +v > 0)) return +v; if (m && /道路|名稱|NAME|ZONE/i.test(k)) return +m[1]; } return null; };
+
+// 開放街圖：基地範圍外擴 40 m 內有名稱的道路
+export async function osmWays(bbox, fetchFn = fetch) {
+  const [w, s, e, n] = bbox;
+  const q = `[out:json][timeout:20];way["highway"](${s},${w},${n},${e});out tags geom;`;
+  const r = await fetchFn("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+  if (!r.ok) throw new Error("開放街圖 HTTP " + r.status);
+  const j = await r.json();
+  return (j.elements || []).filter(x => x.geometry).map(x => ({ name: (x.tags || {}).name || "", width: parseFloat((x.tags || {}).width) || null, highway: (x.tags || {}).highway, pts: x.geometry.map(g => [g.lon, g.lat]) }));
+}
+
+// lots：[{ landno, rings: [[[lon,lat],…]] }]；deps：{ zoneAt(lon,lat) → {zone, rings}, parcelAt(lon,lat) → {attrs, rings}, ways: [...] | null }
+export async function detectRoads(lots, deps) {
+  const all = lots.filter(l => l.rings && l.rings.length);
+  if (!all.length) return { ok: false, why: "沒有地號範圍（請先按地號旁的「查詢」）" };
+  const pts = all.flatMap(l => l.rings[0]);
+  const lat0 = pts.reduce((s, p) => s + p[1], 0) / pts.length, lon0 = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+  const P = projector(lat0, lon0);
+  const polys = all.map(l => l.rings.map(r => r.map(P.to)));
+  const ways = (deps.ways || []).map(w => ({ ...w, xy: w.pts.map(P.to) }));
+  const edges = [];
+  polys.forEach((rings, li) => {
+    const r = rings[0];
+    for (let i = 1; i < r.length; i++) {
+      const a = r[i - 1], b = r[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 2) continue;
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      let nrm = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];   // 邊的法向量
+      if (inPoly([m[0] + nrm[0] * 0.5, m[1] + nrm[1] * 0.5], rings)) nrm = [-nrm[0], -nrm[1]];   // 朝外
+      const probe = [m[0] + nrm[0] * 3, m[1] + nrm[1] * 3];
+      if (inAny(probe, polys)) continue;   // 外側是本案其他地號 → 內部邊
+      edges.push({ lot: all[li].landno, a, b, len, m, nrm, probe });
+    }
+  });
+  const found = [];
+  for (const e of edges) {
+    const [plon, plat] = P.back(e.probe);
+    let kind = null, width = null, src = "";
+    const z = deps.zoneAt ? await deps.zoneAt(plon, plat) : null;
+    if (z && isRoadZone(z.zone)) {
+      kind = "計畫道路"; src = "都市計畫道路用地";
+      width = widthFromAttrs(z.attrs);
+      if (!width && z.rings) width = exitDistance(e.m, e.nrm, z.rings.map(r => r.map(P.to)));
+    } else {   // 不是道路用地（或查不到分區）：看地籍是不是「道」地目（現有巷道常在住宅區內）
+      const pc = deps.parcelAt ? await deps.parcelAt(plon, plat) : null;
+      if (pc && isRoadParcel(pc.attrs)) {
+        kind = "現有道路"; src = "地籍道路（地目：道）";
+        if (pc.rings) width = exitDistance(e.m, e.nrm, pc.rings.map(r => r.map(P.to)));
+      }
+    }
+    // 路名：離外側點 20 m 內最近的開放街圖道路
+    let way = null, wd = Infinity;
+    for (const w of ways) { const d = distToRings(e.probe, [w.xy]); if (d < wd) { wd = d; way = w; } }
+    const near = way && wd <= 20 ? way : null;
+    if (!kind && near && (!z || !z.zone)) { kind = "道路"; src = "開放街圖"; width = near.width; }   // 查不到分區、地籍時，以開放街圖判斷
+    if (!kind) continue;
+    found.push({ ...e, kind, src, width: width && width < 119 ? width : null, name: near ? near.name : "" });
+  }
+  // 合併同一條路：名稱相同（無名者依路寬與相鄰）
+  const roads = [];
+  for (const f of found) {
+    const key = f.name || `${f.kind}${f.width ? Math.round(f.width) : ""}`;
+    let r = roads.find(x => x.key === key);
+    if (!r) roads.push(r = { key, name: f.name, kind: f.kind, src: f.src, widths: [], len: 0, lots: new Set() });
+    if (f.width) r.widths.push({ w: f.width, len: f.len });
+    r.len += f.len; r.lots.add(f.lot);
+  }
+  const out = roads.map(r => {
+    const ws = r.widths.sort((a, b) => a.w - b.w);
+    let w = null;   // 以邊長加權的中位數
+    if (ws.length) { const tot = ws.reduce((s, x) => s + x.len, 0); let acc = 0; for (const x of ws) { acc += x.len; if (acc >= tot / 2) { w = x.w; break; } } }
+    return { name: r.name || `（未命名${r.kind}）`, width: snapWidth(w) ?? "", raw: w, kind: r.kind, src: r.src, frontage: Math.round(r.len * 10) / 10, lots: [...r.lots] };
+  }).sort((a, b) => (+b.width || 0) - (+a.width || 0) || b.frontage - a.frontage);
+  out.forEach((r, i) => r.role = i === 0 ? "面前道路" : "側面道路");
+  return { ok: true, roads: out, edges: edges.length, roadEdges: found.length };
+}

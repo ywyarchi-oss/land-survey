@@ -9,6 +9,7 @@ export const SOURCES = {
     find: "https://urbangis.chcg.gov.tw/arcgis/rest/services/CHCGMap/LAND/MapServer/find",
     findField: "LANDNO8", findLayer: 0, secField: "SECNAME", townField: "TNAME",
     identify: "https://urbangis.chcg.gov.tw/arcgis/rest/services/CHCGMap/CITYPLANS/MapServer/identify", identifyLayer: 19,
+    parcelIdentify: "https://urbangis.chcg.gov.tw/arcgis/rest/services/CHCGMap/LAND/MapServer/identify", parcelIdentifyLayer: 0,
     parcel: "https://urbangis.chcg.gov.tw/arcgis/rest/services/CHCGMap/LAND/MapServer/0/query",
     zone: "https://urbangis.chcg.gov.tw/arcgis/rest/services/CHCGMap/CITYPLANS/MapServer/19/query",
     site: "https://urbangis.chcg.gov.tw/",
@@ -155,20 +156,37 @@ function interiorPoints(rings, n) {
   return out.map(c => c.pt);
 }
 
-export async function findZone(county, lon, lat, proxy) {
+// opt.geometry：一併取回分區範圍（臨路判斷量道路用地寬度用）
+export async function findZone(county, lon, lat, proxy, opt = {}) {
   const src = SOURCES[county];
   if (!src) return { ok: false, why: `${county || "此縣市"}尚未串接分區查詢` };
-  const d = 0.0005;
+  const d = 0.0005, rg = opt.geometry ? "true" : "false";
   const url = src.identify
-    ? `${src.identify}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&sr=4326&layers=all:${src.identifyLayer}&tolerance=0&mapExtent=${lon - d},${lat - d},${lon + d},${lat + d}&imageDisplay=400,400,96&returnGeometry=false&f=json`
-    : `${src.zone}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=false&f=json`;
+    ? `${src.identify}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&sr=4326&layers=all:${src.identifyLayer}&tolerance=0&mapExtent=${lon - d},${lat - d},${lon + d},${lat + d}&imageDisplay=400,400,96&returnGeometry=${rg}&f=json`
+    : `${src.zone}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=${rg}&outSR=4326&f=json`;
   try {
     const j = await get(url, proxy);
     const f = (j.results || j.features || [])[0];
     if (!f) return { ok: true, urban: false, why: "此位置不在都市計畫分區圖內，可能是非都市土地" };
     const a = f.attributes, pick = re => { const k = Object.keys(a).find(k => re.test(k)); return k ? a[k] : null; };
-    return { ok: true, urban: true, zone: src.zoneName(a), bc: pick(/建蔽/), far: pick(/容積率|容積$/), plan: pick(/計畫|PLAN/i), attrs: a, source: src.zone.replace(/\/query$/, "") };
+    return { ok: true, urban: true, zone: src.zoneName(a), bc: pick(/建蔽/), far: pick(/容積率|容積$/), plan: pick(/計畫|PLAN/i), attrs: a, rings: (f.geometry && f.geometry.rings) || null, source: src.zone.replace(/\/query$/, "") };
   } catch (e) { return { ok: false, why: "連線失敗（" + e.message + "）", err: true }; }
+}
+
+// 某一點上的地籍（臨路判斷：找相鄰的「道」地目土地）
+export async function findParcelAt(county, lon, lat, proxy) {
+  const src = SOURCES[county];
+  if (!src) return null;
+  const d = 0.0005;
+  const url = src.parcelIdentify
+    ? `${src.parcelIdentify}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&sr=4326&layers=all:${src.parcelIdentifyLayer}&tolerance=0&mapExtent=${lon - d},${lat - d},${lon + d},${lat + d}&imageDisplay=400,400,96&returnGeometry=true&f=json`
+    : src.parcel ? `${src.parcel}?geometry=${lon},${lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&outSR=4326&f=json` : null;
+  if (!url) return null;
+  try {
+    const j = await get(url, proxy);
+    const f = (j.results || j.features || [])[0];
+    return f ? { attrs: f.attributes, rings: (f.geometry && f.geometry.rings) || null } : { attrs: null, rings: null };
+  } catch { return null; }
 }
 
 export async function findAdmin(lon, lat, proxy) {

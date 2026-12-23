@@ -94,6 +94,14 @@ import { detectRoads, snapWidth } from "../web/js/roads.js";
   });
   eq("臨路：鐵路空隙不算道路", [resRail.roads.map(r => r.name), resRail.skipped.map(k => k.why)], [["丙路"], ["鐵路"]]);
   eq("臨路：分區之間的道路空隙量出 15 m", resGap.roads.map(r => [r.name, r.width]), [["丙路", 15]]);
+  // 巷道寬窄不一（12～15 m）：沿邊多點量測取平均
+  const quad = pts => [[...pts, pts[0]].map(ll)];
+  const resSkew = await detectRoads([{ landno: "8", rings: quad([[0, 0], [30, 0], [30, 30], [0, 30]]) }], {
+    zones: [{ zone: "第二種住宅區", attrs: {}, rings: quad([[-50, 0], [80, 0], [80, 60], [-50, 60]]) }, { zone: "第二種住宅區", attrs: {}, rings: quad([[-50, -12], [10, -12], [20, -15], [30, -13], [80, -13], [80, -60], [-50, -60]]) }],
+    parcelAt: async () => ({ attrs: {} }), ways: [{ name: "丁巷", pts: [ll([-50, -6]), ll([80, -6])] }]
+  });
+  const sk = resSkew.roads[0];
+  eq("臨路：寬窄不一的巷道取平均（12～15 m 之間）", sk.raw > 12 && sk.raw < 15 && sk.range.n >= 3, true);
   eq("路寬對到常見寬度", [snapWidth(11.7), snapWidth(9.1), snapWidth(15.3)], [12, 9.1, 15]);
 }
 
